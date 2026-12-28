@@ -1,5 +1,6 @@
 import { Input, InputNumber, Select, Slider } from 'antd'
 import type { ITextTrackItem } from '@clipwiz/shared'
+import { TEXT_SCALE_MIN, TEXT_SCALE_MAX, normalizeTextScale } from '@clipwiz/shared'
 import { useEditorStore } from '../../store/editorStore'
 import { FieldRow, Section } from './FieldRow'
 import { eventBus } from '../../utils'
@@ -54,6 +55,16 @@ const TextEditor = ({ item }: Props) => {
       <FieldRow label="大小">
         <InputNumber size="small" min={8} max={200} value={item.fontSize ?? 48}
           onChange={(v) => update({ fontSize: v ?? 48 })} style={{ width: '100%' }} />
+      </FieldRow>
+      <FieldRow label="缩放">
+        <Slider
+          min={TEXT_SCALE_MIN}
+          max={TEXT_SCALE_MAX}
+          step={0.01}
+          value={normalizeTextScale(item.scale)}
+          onChange={(v) => update({ scale: normalizeTextScale(v) })}
+          tooltip={{ formatter: (v) => `${Math.round((v ?? 1) * 100)}%` }}
+        />
       </FieldRow>
       <FieldRow label="字体">
         <Select

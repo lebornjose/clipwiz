@@ -5,7 +5,7 @@ import { addVideoNode } from './components/video'
 import { addAudio, addBgm } from './components/audio'
 import { addPhotoNode } from './components/photo'
 import { getGifImage } from './components/getBufferImage'
-import Pag from './components/Pag.js'
+import Pag, { getSharedPag, releasePagView } from './components/Pag.js'
 import { addSubtitleNode, SubtitleBinding } from './components/subtitle.js'
 import { addTextNode, TextBinding } from './components/text.js'
 import { addFilter, FilterEffect, syncFilterRoute } from './components/filter.js'
@@ -16,6 +16,10 @@ export interface IApplicationOptions {
   setProgress: (time: number) => void
   setState: (state: Object) => void
 }
+
+// 视频节点使用固定且唯一的负数 zIndex：始终位于贴图/字幕/花字（自增 zIndex）之下，
+// 且转场、滤镜重连后层级不变，不再依赖连接顺序
+const VIDEO_BASE_Z_INDEX = -100000
 
 export class Editor {
   public videoCtx: VideoContext
@@ -45,6 +49,14 @@ export class Editor {
   public subtitleRegistry: Map<string, SubtitleBinding>
   public textRegistry: Map<string, TextBinding>
   public filterEffects: FilterEffect[]    // 滤镜效果列表
+  public videoZIndexMap: Map<string, number> = new Map() // 视频节点 id -> 固定 zIndex
+  private nextVideoZIndex = VIDEO_BASE_Z_INDEX
+  private destroyed = false
+
+  /** 是否已销毁；异步加载的 PAG 资源在完成后需检查，已销毁则立即释放 */
+  get isDestroyed(): boolean {
+    return this.destroyed
+  }
 
   public addNodeFunc: {
     [key: string]: Function
@@ -81,7 +93,7 @@ export class Editor {
     // this.currentTime = 0
     this.setState = options.setState
     this.setProgress = options.setProgress
-    this.pag = new Pag();
+    this.pag = getSharedPag()
     this.addNodeFunc = {
       [MATERIAL_TYPE.VIDEO]: addVideoNode,
       [MATERIAL_TYPE.BGM_AUDIO]: addBgm,
@@ -232,7 +244,7 @@ export class Editor {
         ;(currentNode as any).disconnect(transitionNode)
         ;(prevNode as any).disconnect(transitionNode)
         transitionNode.disconnect(dest)
-        ;(prevNode as any).connect(dest, 0)  // zIndex=0: video as background, overlays render on top
+        ;(prevNode as any).connect(dest, this.getVideoZIndex(registry.prevNodeId))
         registry.phase = 'pre'
       } else if (time >= overlapStart && time < overlapEnd && registry.phase !== 'transition') {
         // Enter transition window
@@ -240,14 +252,14 @@ export class Editor {
         ;(currentNode as any).disconnect(dest)
         prevNode.connect(transitionNode)
         currentNode.connect(transitionNode)
-        transitionNode.connect(dest, 0)  // zIndex=0: video blend as background
+        transitionNode.connect(dest, this.getVideoZIndex(registry.prevNodeId))
         registry.phase = 'transition'
       } else if (time >= overlapEnd && registry.phase !== 'post') {
         // Exit transition window
         ;(prevNode as any).disconnect(transitionNode)
         ;(currentNode as any).disconnect(transitionNode)
         transitionNode.disconnect(dest)
-        ;(currentNode as any).connect(dest, 0)  // zIndex=0: video as background
+        ;(currentNode as any).connect(dest, this.getVideoZIndex(registry.currentNodeId))
         registry.phase = 'post'
       }
     })
@@ -313,6 +325,18 @@ export class Editor {
 
   init() {
     this.loadTrack()
+  }
+
+  /** 为视频节点分配固定 zIndex，按加载顺序递增（后加载的在上层） */
+  allocVideoZIndex(id: string): number {
+    const zIndex = this.nextVideoZIndex++
+    this.videoZIndexMap.set(id, zIndex)
+    return zIndex
+  }
+
+  getVideoZIndex(id?: string): number {
+    if (!id) return 0
+    return this.videoZIndexMap.get(id) ?? 0
   }
 
   /**
@@ -528,6 +552,42 @@ export class Editor {
     this.videoCtx.currentTime = current
     this.setProgress(current)
     void this.draw()
+  }
+
+  /**
+   * 销毁播放器：释放所有节点和媒体元素，并从 VideoContext 全局刷新循环中移除，
+   * 避免旧实例继续往同一个 canvas 渲染。
+   */
+  destroy() {
+    if (this.destroyed) return
+    this.destroyed = true
+    try {
+      this.videoCtx.pause()
+      this.videoCtx.reset()
+    } catch (error) {
+      console.warn('[Editor] videoCtx reset failed', error)
+    }
+    const updateables: unknown[] | undefined = (VideoContext as any).updateablesManager?._updateables
+    if (Array.isArray(updateables)) {
+      const index = updateables.indexOf(this.videoCtx)
+      if (index >= 0) updateables.splice(index, 1)
+    }
+    // 共享的 this.pag 不在这里销毁，其他 Editor 仍在使用
+    this.subtitleRegistry.forEach((binding) => releasePagView(binding.pagView))
+    this.textRegistry.forEach((binding) => releasePagView(binding.pagView))
+    this.transitionRegistry.clear()
+    this.transitionMap.clear()
+    this.videoNodeRegistry.clear()
+    this.subtitleRegistry.clear()
+    this.textRegistry.clear()
+    this.videoZIndexMap.clear()
+    this.filterEffects = []
+    // 关闭 GIF 解码器，释放其持有的帧缓冲
+    Object.values(this.gifSources).forEach(({ imageDecoder }) => {
+      try { imageDecoder?.close?.() } catch { /* ignore */ }
+    })
+    this.gifSources = {}
+    this.imageCatch = {}
   }
 
   setVolume(volume: number) {

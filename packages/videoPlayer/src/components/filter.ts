@@ -45,7 +45,10 @@ export const syncFilterRoute = (
   if (!node) return
   const conns: any[] = (editor.videoCtx as any)._renderGraph.getZIndexInputsForNode(editor.videoCtx.destination)
   const conn = conns.find((candidate: any) => candidate.source === node)
-  const originalZIndex = conn ? conn.zIndex : 0
+  // 视频节点优先使用固定 zIndex；转场中节点可能未直连 destination
+  const originalZIndex = node.id && editor.videoZIndexMap.has(node.id)
+    ? editor.getVideoZIndex(node.id)
+    : (conn ? conn.zIndex : 0)
   node.disconnect()
   node.connect(filter.effectNode)
   filter.effectNode.connect(editor.videoCtx.destination, originalZIndex)

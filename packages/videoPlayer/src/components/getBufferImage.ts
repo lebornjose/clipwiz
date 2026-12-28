@@ -66,15 +66,20 @@ export const getGifImage = (editor: Editor, node: ISourceNode, canvasEl: HTMLCan
     }
   }
   // eslint-disable-next-line @typescript-eslint/no-unsafe-member-access
-  return imageDecoder.decode({ frameIndex: frameInx }).then((frame: { image: CanvasImageSource & { codedWidth: number; codedHeight: number } }) => {
+  return imageDecoder.decode({ frameIndex: frameInx }).then((frame: { image: CanvasImageSource & { codedWidth: number; codedHeight: number; close?: () => void } }) => {
     const { codedWidth, codedHeight } = frame.image
-    canvasEl.width = codedWidth
-    canvasEl.height = codedHeight
-    const ctx = canvasEl.getContext('2d')
-
-    ctx?.drawImage(frame.image as CanvasImageSource, 0, 0, codedWidth, codedHeight)
-
-    const imageData = ctx?.getImageData(0, 0, codedWidth, codedHeight)
+    let imageData: ImageData | undefined
+    try {
+      canvasEl.width = codedWidth
+      canvasEl.height = codedHeight
+      // 每个新帧都要 getImageData 回读，开启 willReadFrequently 走 CPU 路径
+      const ctx = canvasEl.getContext('2d', { willReadFrequently: true })
+      ctx?.drawImage(frame.image as CanvasImageSource, 0, 0, codedWidth, codedHeight)
+      imageData = ctx?.getImageData(0, 0, codedWidth, codedHeight)
+    } finally {
+      // ImageDecoder 解码出的是 VideoFrame，像素已拷贝到 imageData，必须立即 close 释放解码器缓冲
+      frame.image.close?.()
+    }
     // node.pipParams.width = codedWidth
     // node.pipParams.height = codedHeight
     trackData.set(frameInx, { codedWidth, codedHeight, imageData })

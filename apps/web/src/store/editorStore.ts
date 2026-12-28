@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import type { ITrackInfo, IVideoTrackItem, ITrack } from '@clipwiz/shared'
 import { MATERIAL_TYPE, resolveTransitionBetweenItems } from '@clipwiz/shared'
+import { insertItemIntoFreeTrack } from '../utils/track'
 
 const genId = () => Math.random().toString(36).slice(2, 10)
 
@@ -163,7 +164,6 @@ export const useEditorStore = create<EditorState>((set, get) => ({
     const { trackInfo, currentTime } = get()
     if (!trackInfo) return
     const currentTimeMs = Math.max(0, Math.floor(currentTime * 1000))
-    const topTrackTypes = new Set([MATERIAL_TYPE.PHOTO, MATERIAL_TYPE.FILTER, MATERIAL_TYPE.BGM_AUDIO, MATERIAL_TYPE.SOUND_AUDIO])
     const pointerStartTrackTypes = new Set([MATERIAL_TYPE.PHOTO, MATERIAL_TYPE.FILTER, MATERIAL_TYPE.BGM_AUDIO, MATERIAL_TYPE.SOUND_AUDIO])
     const defaultStartTime = pointerStartTrackTypes.has(trackType) ? currentTimeMs : 0
     const explicitStartTime = typeof item.startTime === 'number' ? item.startTime : undefined
@@ -180,28 +180,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       endTime,
       duration,
     }
-    const existingTrack = trackInfo.tracks.find((t) => t.trackType === trackType)
-    let newTracks: ITrack[]
-    if (existingTrack) {
-      const updatedTracks = trackInfo.tracks.map((t) =>
-        t.trackType === trackType
-          ? { ...t, children: [...(t.children as any[]), newItem] }
-          : t
-      ) as ITrack[]
-      if (topTrackTypes.has(trackType)) {
-        const targetTrack = updatedTracks.find((t) => t.trackType === trackType)
-        const otherTracks = updatedTracks.filter((t) => t.trackType !== trackType)
-        newTracks = targetTrack ? [targetTrack, ...otherTracks] : updatedTracks
-      } else {
-        newTracks = updatedTracks
-      }
-    } else {
-      const newTrack = { trackId: genId(), trackType, hide: false, children: [newItem] } as ITrack
-      // 贴图/滤镜/音频轨道默认置顶，避免新增后出现在时间轴最底部
-      newTracks = topTrackTypes.has(trackType)
-        ? [newTrack, ...trackInfo.tracks]
-        : [...trackInfo.tracks, newTrack]
-    }
+    // 同类型轨道在素材区间内都有内容时自动新建轨道（置顶），否则放进第一条空闲轨道
+    const newTracks = insertItemIntoFreeTrack(trackInfo.tracks, trackType, newItem, genId)
     set((state) => ({
       trackInfo: { ...trackInfo, tracks: newTracks },
       trackInfoVersion: state.trackInfoVersion + 1,
@@ -228,29 +208,8 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       ...item,
     }
 
-    const textTracks = trackInfo.tracks.filter((t) => t.trackType === MATERIAL_TYPE.TEXT)
-    const occupied = textTracks.some((track) =>
-      (track.children as any[]).some((child) => child.startTime <= startTime && child.endTime > startTime),
-    )
-
-    let newTracks: ITrack[]
-    if (textTracks.length === 0 || occupied) {
-      const newTrack = {
-        trackId: genId(),
-        trackType: MATERIAL_TYPE.TEXT,
-        hide: false,
-        children: [textItem],
-      } as ITrack
-      // 花字轨道默认置顶，保证新增后展示在时间轴最上方
-      newTracks = [newTrack, ...trackInfo.tracks]
-    } else {
-      const targetTrack = textTracks[0]
-      newTracks = trackInfo.tracks.map((track) =>
-        track.trackId === targetTrack.trackId
-          ? { ...track, children: [...(track.children as any[]), textItem] }
-          : track,
-      ) as ITrack[]
-    }
+    // 与其他素材一致：按整个区间判断占用，占用时新建花字轨道并置顶
+    const newTracks = insertItemIntoFreeTrack(trackInfo.tracks, MATERIAL_TYPE.TEXT, textItem, genId)
 
     set((state) => ({
       trackInfo: { ...trackInfo, tracks: newTracks },

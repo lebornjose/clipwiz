@@ -95,27 +95,41 @@
   flex: 1;
   display: flex;
   overflow: hidden;
+
+  .timeline-editor {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
 }
 
 .timeline-list {
   width: 48px;
   margin-top: 42px;
   height: calc(100% - 42px);
+  flex: 0 0 48px;
   overflow-y: auto;
   overflow-x: hidden;
+  scrollbar-width: none;
+  &::-webkit-scrollbar {
+    display: none;
+  }
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding: 3px 6px 0;
+  // 与右侧轨道行逐行对齐：不加 gap/纵向 padding，行高与 rowHeight 一致
+  padding: 0 6px;
   background: var(--color-surface-container-low);
   border-right: 1px solid var(--color-border);
 
   .video-item {
     height: var(--timeline-video-height);
+    min-height: var(--timeline-video-height);
   }
 
   &-item {
+    // 固定最小高度，空间不足时滚动而不是压缩
+    flex-shrink: 0;
     height: var(--timeline-track-height);
+    min-height: var(--timeline-track-height);
     width: 100%;
     display: flex;
     justify-content: center;
@@ -207,8 +221,8 @@
 }
 
 .effect-item-video-strip {
-  display: grid;
-  grid-template-columns: repeat(var(--thumb-count, 5), minmax(0, 1fr));
+  display: flex;
+  flex-wrap: nowrap;
   width: 100%;
   height: 100%;
   overflow: hidden;
@@ -216,8 +230,10 @@
 }
 
 .effect-item-video-strip img {
-  width: 100%;
+  flex: 0 0 var(--thumb-width, 160px);
+  width: var(--thumb-width, 160px);
   height: 100%;
+  user-select: none;
   object-fit: cover;
   border-right: 1px solid rgba(255, 255, 255, 0.08);
 }
@@ -228,7 +244,7 @@
 
 .effect-item-video-overlay {
   position: absolute;
-  inset: auto 8px 8px 8px;
+  inset: auto 6px 4px 6px;
   display: flex;
   justify-content: flex-start;
   pointer-events: none;
@@ -250,7 +266,7 @@
 
 .effect-item-transition-chip {
   position: absolute;
-  top: 10px;
+  top: 4px;
   display: inline-flex;
   align-items: center;
   gap: 6px;

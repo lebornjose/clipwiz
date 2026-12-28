@@ -91,12 +91,12 @@ const TimeLine = () => {
 
     const handleClick = (e: MouseEvent) => {
       const target = e.target as HTMLElement;
+      // 工具栏（删除/隐藏/缩放）点击不能清空选中态，否则按钮在 onClick 前已被禁用
+      if (target.closest('.timeline-function-bar')) return;
       const actionEl = target.closest('.timeline-editor-action') as HTMLElement | null;
 
       // Remove old active
-      container.querySelectorAll('.timeline-editor-action--active').forEach((el) => {
-        el.classList.remove('timeline-editor-action--active');
-      });
+      container.querySelectorAll('.timeline-editor-action--active').forEach((el) => el.classList.remove('timeline-editor-action--active'));
 
       if (actionEl) {
         actionEl.classList.add('timeline-editor-action--active');
@@ -263,7 +263,6 @@ const TimeLine = () => {
       <div className="timeline-editor-area">
         <div
           ref={domRef}
-          style={{ overflow: 'overlay' as any }}
           onScroll={(e) => {
             timelineState.current?.setScrollTop((e.target as HTMLDivElement).scrollTop);
           }}
@@ -285,14 +284,15 @@ const TimeLine = () => {
         <Timeline
         ref={timelineState}
         autoScroll={true}
-        style={{ width: '100%', height: '400px' }}
+        style={{ width: '100%', height: '100%' }}
+        onScroll={({ scrollTop }) => { if (domRef.current) domRef.current.scrollTop = scrollTop; }}
         scale={1 / zoomLevel}
         scaleSplitCount={25}
         getScaleRender={(seconds) => {
           const fps = trackInfo.fps || 25;
           return zoomLevel < 1
             ? `${Math.round(seconds * fps)}f`
-            : `${seconds}s`;
+            : `${Number(seconds.toFixed(2))}s`;
         }}
         editorData={editorData}
         effects={mockEffect}
@@ -346,7 +346,7 @@ const TimeLine = () => {
             [MATERIAL_TYPE.VIDEO]: () => (
               <div className="action-content" {...actionAttrs}>
                 <VideoTrackImg
-                  videoTrackItem={trackItem as IVideoTrackItem}
+                  videoTrackItem={trackItem as IVideoTrackItem} pixelsPerSecond={160 * zoomLevel}
                   selectedTransitionKey={selectedTransitionKey}
                   onTransitionClick={(key) => setSelectedTransitionKey(key)}
                 />
