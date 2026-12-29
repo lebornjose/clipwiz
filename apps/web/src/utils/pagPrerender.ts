@@ -352,18 +352,21 @@ export const prepareTrackInfoWithPagPrerender = async (
   cloned.tracks = cloned.tracks.filter((track) => !isPagPrerenderTrack(track))
 
   const renderList: PagEditableItem[] = []
+  const sourceTrackIdOf = new Map<PagEditableItem, string>()
   cloned.tracks.filter(isPagEditableTrack).forEach((track) => {
     track.children.forEach((raw) => {
       const item = raw as PagEditableItem
       if (item.hide || !item.url) return
       if (item.endTime <= item.startTime) return
       renderList.push(item)
+      sourceTrackIdOf.set(item, track.trackId)
     })
   })
 
   if (renderList.length === 0) return cloned
 
-  const generated: PagMattePhotoItem[] = []
+  // 按来源轨道分组，导出时放回原轨道位置，保持与预览一致的叠放顺序
+  const generatedByTrack = new Map<string, PagMattePhotoItem[]>()
   for (let i = 0; i < renderList.length; i++) {
     const item = renderList[i]
     onProgress?.(i + 1, renderList.length)
@@ -381,7 +384,9 @@ export const prepareTrackInfoWithPagPrerender = async (
     const name = `pag-matte-${item.id}-${Date.now()}`
     const colorUrl = await uploadRenderedVideo(colorBlob, `${name}-color`)
     const alphaUrl = await uploadRenderedVideo(alphaBlob, `${name}-alpha`)
-    generated.push({
+    const trackId = sourceTrackIdOf.get(item)!
+    if (!generatedByTrack.has(trackId)) generatedByTrack.set(trackId, [])
+    generatedByTrack.get(trackId)!.push({
       id: `pag-matte-${item.id}`,
       materialId: item.materialId || item.id,
       url: colorUrl,
@@ -410,14 +415,17 @@ export const prepareTrackInfoWithPagPrerender = async (
     })
   }
 
-  if (generated.length > 0) {
-    cloned.tracks.push({
+  cloned.tracks = cloned.tracks.flatMap((track) => {
+    const generated = generatedByTrack.get(track.trackId)
+    if (!generated?.length) return [track]
+    const matteTrack = {
       trackType: MATERIAL_TYPE.PHOTO,
-      trackId: `track-photo-matte-${Date.now()}`,
+      trackId: `track-photo-matte-${track.trackId}`,
       hide: false,
       children: generated,
-    } as any)
-  }
-
+    } as unknown as ITrack
+    // 导出端不渲染字幕/花字轨道本身，紧跟其后的预渲染贴图轨道占据它的层级
+    return [track, matteTrack]
+  })
   return cloned
 }

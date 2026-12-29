@@ -11,7 +11,7 @@ import type {
 import { useEditorStore } from '../../store/editorStore'
 import VideoEditor from './VideoEditor'
 import BgmEditor from './BgmEditor'
-import SubtitleEditor from './SubtitleEditor'
+import SubtitlePanel from './SubtitlePanel'
 import TextEditor from './TextEditor'
 import TransitionEditor from './TransitionEditor'
 import PhotoEditor from './PhotoEditor'
@@ -74,6 +74,11 @@ const MaterialEditor = ({ projectTitle }: Props) => {
     return <DraftParams projectTitle={projectTitle} trackInfo={trackInfo} />
   }
 
+  // 字幕使用独立面板：字幕列表 + 单条编辑
+  if (selected.type === MATERIAL_TYPE.SUBTITLE) {
+    return <SubtitlePanel item={selected.data as ISubtitleTrackItem} />
+  }
+
   const title = TITLE_MAP[selected.type] ?? '素材'
 
   return (
@@ -91,9 +96,6 @@ const MaterialEditor = ({ projectTitle }: Props) => {
         )}
         {selected.type === MATERIAL_TYPE.SOUND_AUDIO && (
           <BgmEditor item={selected.data as IAudioTrackItem} />
-        )}
-        {selected.type === MATERIAL_TYPE.SUBTITLE && (
-          <SubtitleEditor item={selected.data as ISubtitleTrackItem} />
         )}
         {selected.type === MATERIAL_TYPE.TEXT && (
           <TextEditor item={selected.data as ITextTrackItem} />

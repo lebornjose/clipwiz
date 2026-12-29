@@ -260,6 +260,7 @@ export interface IFilterTrackItem extends TrackItem {
   format: MATERIAL_TYPE.FILTER
   name: string
   code: string
+  cubeUrl?: string // 3D LUT（.cube）地址；缺省时按黑白滤镜处理（兼容旧数据）
 }
 
 export interface IPhotoTrackItem extends TrackItem {

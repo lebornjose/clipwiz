@@ -8,10 +8,13 @@ import {
   FilterOutlined,
   EyeInvisibleOutlined,
   EyeOutlined,
+  SoundOutlined,
+  MutedOutlined,
 } from '@ant-design/icons'
 import { MATERIAL_TYPE } from '@clipwiz/shared'
 import type { ITrack } from '@clipwiz/shared'
 import { useEditorStore } from '../../store/editorStore'
+import { isSoundTrack, isTrackMuted } from '../../utils'
 
 interface TrackMeta {
   icon: ReactNode
@@ -35,15 +38,17 @@ interface Props {
   onScroll: (e: UIEvent<HTMLDivElement>) => void
 }
 
-/** 时间轴左侧轨道头：类型图标、名称、显隐开关，与右侧轨道行逐行对齐 */
+/** 时间轴左侧轨道头：类型图标、名称、静音（视频/音乐/音效）与显隐开关，与右侧轨道行逐行对齐 */
 const TrackHeaderList = ({ tracks, listRef, onScroll }: Props) => {
   const toggleTrackVisibility = useEditorStore((s) => s.toggleTrackVisibility)
+  const toggleTrackMute = useEditorStore((s) => s.toggleTrackMute)
   const selectedTrackId = useEditorStore((s) => s.selectedTrackId)
 
   return (
     <div ref={listRef} onScroll={onScroll} className="timeline-list">
       {tracks.map((track) => {
         const meta = TRACK_META[track.trackType]
+        const muted = isTrackMuted(track)
         const classes = [
           'timeline-list-item',
           meta?.className ?? '',
@@ -54,6 +59,21 @@ const TrackHeaderList = ({ tracks, listRef, onScroll }: Props) => {
           <div key={track.trackId} className={classes}>
             <span className="timeline-list-item__icon">{meta?.icon}</span>
             <span className="timeline-list-item__label">{meta?.label}</span>
+            {isSoundTrack(track) ? (
+              <button
+                type="button"
+                className={`timeline-list-item__action ${muted ? 'is-active' : ''}`}
+                aria-label={muted ? '取消静音' : '静音'}
+                aria-pressed={muted}
+                title={muted ? '取消静音' : '静音'}
+                onClick={() => toggleTrackMute(track.trackId)}
+              >
+                {muted ? <MutedOutlined /> : <SoundOutlined />}
+              </button>
+            ) : (
+              // 占位，保证各行的显隐按钮纵向对齐
+              <span className="timeline-list-item__action-placeholder" />
+            )}
             <button
               type="button"
               className="timeline-list-item__action"

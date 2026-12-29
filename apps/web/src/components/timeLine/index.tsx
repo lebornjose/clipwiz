@@ -20,7 +20,7 @@ import './index.less';
 import { CustomTimelineAction, CustomTimelineRow, mockEffect } from './mock';
 import { useRef, useState, useEffect } from 'react';
 import { VideoTrackImg } from './videoTrackImg';
-import { eventBus } from '../../utils';
+import { eventBus, trimSourceFromLeft } from '../../utils';
 import { useEditorStore } from '../../store/editorStore';
 import TimelineToolbar, { MIN_ZOOM, MAX_ZOOM } from './TimelineToolbar';
 import TrackHeaderList from './TrackHeaderList';
@@ -39,6 +39,7 @@ const TimeLine = () => {
     selectedTransitionKey,
     setSelectedTransitionKey,
     setCurrentTime,
+    selectedActionId,
   } = useEditorStore();
 
   const [editorData, setEditorData] = useState<CustomTimelineRow[]>(() =>
@@ -91,6 +92,16 @@ const TimeLine = () => {
     return () => container.removeEventListener('click', handleClick);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // 选中态也可能来自时间轴以外（如右侧字幕列表），这里按 store 同步高亮
+  useEffect(() => {
+    const container = timelineContainerRef.current;
+    if (!container) return;
+    container.querySelectorAll('.timeline-editor-action').forEach((el) => {
+      const id = (el.querySelector('[data-action-id]') as HTMLElement | null)?.dataset.actionId;
+      el.classList.toggle('timeline-editor-action--active', !!selectedActionId && id === selectedActionId);
+    });
+  }, [selectedActionId, editorData]);
+
   // Timeline engine event wiring
   useEffect(() => {
     const onPause = () => timelineState.current?.pause();
@@ -118,9 +129,23 @@ const TimeLine = () => {
     };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const commitToStore = (rows: CustomTimelineRow[], clearVideoTransitions = false) => {
+  const commitToStore = (
+    rows: CustomTimelineRow[],
+    clearVideoTransitions = false,
+    sourcePatch: { id: string; fromTime: number } | null = null,
+  ) => {
     if (!trackInfo) return;
-    const newInfo = convertTimelineRowsToTrackInfo(rows, trackInfo);
+    const converted = convertTimelineRowsToTrackInfo(rows, trackInfo);
+    // 拖动左边缘裁剪时同步素材入点（convert 只更新时间轴上的起止时间）
+    const newInfo = !sourcePatch ? converted : {
+      ...converted,
+      tracks: converted.tracks.map((track) => ({
+        ...track,
+        children: (track.children as any[]).map((child) =>
+          child.id === sourcePatch.id ? { ...child, fromTime: sourcePatch.fromTime } : child
+        ),
+      })) as typeof converted.tracks,
+    };
     if (!clearVideoTransitions) {
       setTrackInfo(newInfo);
       return;
@@ -218,20 +243,31 @@ const TimeLine = () => {
           setEditorData(updated);
           commitToStore(updated, true);
         }}
-        onActionResizeEnd={({ row, action, start, end }) => {
+        onActionResizeEnd={({ row, action, start, end, dir }) => {
+          let nextStart = start;
+          let sourcePatch: { id: string; fromTime: number } | null = null;
+          if (dir === 'left') {
+            const item = (trackInfo.tracks.find((t) => t.trackId === row.id)?.children as any[] | undefined)
+              ?.find((c) => c.id === action.id);
+            const trimmed = item ? trimSourceFromLeft(item, item.startTime, start * 1000) : null;
+            if (trimmed) {
+              nextStart = trimmed.startMs / 1000;
+              sourcePatch = { id: action.id, fromTime: trimmed.fromTime };
+            }
+          }
           const patched = editorData.map((r) =>
             r.id !== row.id
               ? r
               : {
                   ...r,
                   actions: r.actions.map((a) =>
-                    a.id !== action.id ? a : { ...a, start, end }
+                    a.id !== action.id ? a : { ...a, start: nextStart, end }
                   ),
                 }
           );
           const updated = normalizeVideoTrack(patched, row.id);
           setEditorData(updated);
-          commitToStore(updated, true);
+          commitToStore(updated, true, sourcePatch);
         }}
         onClickAction={undefined}
         onClickRow={undefined}
