@@ -1,16 +1,10 @@
 import { Timeline, TimelineState } from '@xzdarcy/react-timeline-editor';
 import {
-  VideoCameraOutlined,
   AudioOutlined,
   FileImageOutlined,
   FileTextOutlined,
   FontSizeOutlined,
   FilterOutlined,
-  DeleteOutlined,
-  EyeInvisibleOutlined,
-  EyeOutlined,
-  MinusOutlined,
-  PlusOutlined,
 } from '@ant-design/icons';
 import {
   MATERIAL_TYPE,
@@ -28,26 +22,9 @@ import { useRef, useState, useEffect } from 'react';
 import { VideoTrackImg } from './videoTrackImg';
 import { eventBus } from '../../utils';
 import { useEditorStore } from '../../store/editorStore';
+import TimelineToolbar, { MIN_ZOOM, MAX_ZOOM } from './TimelineToolbar';
+import TrackHeaderList from './TrackHeaderList';
 
-const TRACK_TYPE_ICON_MAP: Record<string, React.ReactNode> = {
-  [MATERIAL_TYPE.VIDEO]: <VideoCameraOutlined />,
-  [MATERIAL_TYPE.BGM_AUDIO]: <AudioOutlined />,
-  [MATERIAL_TYPE.SOUND_AUDIO]: <AudioOutlined />,
-  [MATERIAL_TYPE.PHOTO]: <FileImageOutlined />,
-  [MATERIAL_TYPE.SUBTITLE]: <FileTextOutlined />,
-  [MATERIAL_TYPE.TEXT]: <FontSizeOutlined />,
-  [MATERIAL_TYPE.FILTER]: <FilterOutlined />,
-};
-
-const TRACK_TYPE_CLASS_MAP: Record<string, string> = {
-  [MATERIAL_TYPE.VIDEO]: 'video-item',
-  [MATERIAL_TYPE.BGM_AUDIO]: 'bgm-item',
-  [MATERIAL_TYPE.SOUND_AUDIO]: 'bgm-item',
-  [MATERIAL_TYPE.PHOTO]: 'photo-item',
-  [MATERIAL_TYPE.SUBTITLE]: 'subtitle-item',
-  [MATERIAL_TYPE.TEXT]: 'text-item',
-  [MATERIAL_TYPE.FILTER]: 'filter-item',
-};
 
 const TimeLine = () => {
   const timelineState = useRef<TimelineState | null>(null);
@@ -62,9 +39,6 @@ const TimeLine = () => {
     selectedTransitionKey,
     setSelectedTransitionKey,
     setCurrentTime,
-    toggleTrackVisibility,
-    deleteTrack,
-    selectedTrackId,
   } = useEditorStore();
 
   const [editorData, setEditorData] = useState<CustomTimelineRow[]>(() =>
@@ -73,7 +47,7 @@ const TimeLine = () => {
   const [zoomLevel, setZoomLevel] = useState(1);
 
   const updateZoom = (nextZoom: number) => {
-    setZoomLevel(Math.min(4, Math.max(0.25, nextZoom)));
+    setZoomLevel(Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, nextZoom)));
   };
 
   // Re-derive editorData whenever the committed protocol changes (load / delete / external update)
@@ -91,12 +65,12 @@ const TimeLine = () => {
 
     const handleClick = (e: MouseEvent) => {
       const target = e.target as HTMLElement;
+      // 工具栏与轨道头按钮的点击不能清空选中态，否则按钮在 onClick 前已被禁用
+      if (target.closest('.timeline-function-bar, .timeline-list-item__action')) return;
       const actionEl = target.closest('.timeline-editor-action') as HTMLElement | null;
 
       // Remove old active
-      container.querySelectorAll('.timeline-editor-action--active').forEach((el) => {
-        el.classList.remove('timeline-editor-action--active');
-      });
+      container.querySelectorAll('.timeline-editor-action--active').forEach((el) => el.classList.remove('timeline-editor-action--active'));
 
       if (actionEl) {
         actionEl.classList.add('timeline-editor-action--active');
@@ -201,98 +175,28 @@ const TimeLine = () => {
       ref={timelineContainerRef}
       className="time-line"
     >
-      <div className="timeline-function-bar">
-        <button
-          type="button"
-          className="timeline-function-action"
-          aria-label="删除选中轨道"
-          title="删除选中轨道"
-          disabled={!selectedTrackId}
-          onClick={() => selectedTrackId && deleteTrack(selectedTrackId)}
-        >
-          <DeleteOutlined />
-        </button>
-        <button
-          type="button"
-          className="timeline-function-action"
-          aria-label="隐藏或显示选中轨道"
-          title="隐藏或显示选中轨道"
-          disabled={!selectedTrackId}
-          onClick={() => selectedTrackId && toggleTrackVisibility(selectedTrackId)}
-        >
-          {selectedTrackId && trackInfo.tracks.find((track) => track.trackId === selectedTrackId)?.hide
-            ? <EyeInvisibleOutlined />
-            : <EyeOutlined />}
-        </button>
-        <div className="timeline-zoom-control" aria-label="轨道缩放">
-          <button
-            type="button"
-            className="timeline-zoom-button"
-            aria-label="缩小轨道"
-            title="缩小轨道"
-            disabled={zoomLevel <= 0.25}
-            onClick={() => updateZoom(zoomLevel - 0.25)}
-          >
-            <MinusOutlined />
-          </button>
-          <input
-            className="timeline-zoom-slider"
-            type="range"
-            min="0.25"
-            max="4"
-            step="0.25"
-            value={zoomLevel}
-            aria-label={`轨道缩放 ${Math.round(zoomLevel * 100)}%`}
-            onChange={(event) => updateZoom(Number(event.target.value))}
-          />
-          <span className="timeline-zoom-value" aria-live="polite">
-            {`${zoomLevel}x`}
-          </span>
-          <button
-            type="button"
-            className="timeline-zoom-button"
-            aria-label="放大轨道"
-            title="放大轨道"
-            disabled={zoomLevel >= 4}
-            onClick={() => updateZoom(zoomLevel + 0.25)}
-          >
-            <PlusOutlined />
-          </button>
-        </div>
-      </div>
+      <TimelineToolbar zoomLevel={zoomLevel} onZoomChange={updateZoom} />
       <div className="timeline-editor-area">
-        <div
-          ref={domRef}
-          style={{ overflow: 'overlay' as any }}
+        <TrackHeaderList
+          tracks={trackInfo.tracks}
+          listRef={domRef}
           onScroll={(e) => {
             timelineState.current?.setScrollTop((e.target as HTMLDivElement).scrollTop);
           }}
-          className="timeline-list"
-        >
-          {trackInfo.tracks.map((item) => {
-            const trackType = item.trackType as MATERIAL_TYPE;
-            return (
-              <div
-                key={item.trackId}
-                className={`timeline-list-item ${TRACK_TYPE_CLASS_MAP[trackType] || ''} ${item.hide ? 'is-hidden' : ''}`}
-              >
-                {TRACK_TYPE_ICON_MAP[trackType] || null}
-              </div>
-            );
-          })}
-        </div>
+        />
 
         <Timeline
         ref={timelineState}
         autoScroll={true}
-        style={{ width: '100%', height: '400px' }}
+        style={{ width: '100%', height: '100%' }}
+        onScroll={({ scrollTop }) => { if (domRef.current) domRef.current.scrollTop = scrollTop; }}
         scale={1 / zoomLevel}
         scaleSplitCount={25}
         getScaleRender={(seconds) => {
           const fps = trackInfo.fps || 25;
           return zoomLevel < 1
             ? `${Math.round(seconds * fps)}f`
-            : `${seconds}s`;
+            : `${Number(seconds.toFixed(2))}s`;
         }}
         editorData={editorData}
         effects={mockEffect}
@@ -346,7 +250,7 @@ const TimeLine = () => {
             [MATERIAL_TYPE.VIDEO]: () => (
               <div className="action-content" {...actionAttrs}>
                 <VideoTrackImg
-                  videoTrackItem={trackItem as IVideoTrackItem}
+                  videoTrackItem={trackItem as IVideoTrackItem} pixelsPerSecond={160 * zoomLevel}
                   selectedTransitionKey={selectedTransitionKey}
                   onTransitionClick={(key) => setSelectedTransitionKey(key)}
                 />

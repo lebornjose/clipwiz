@@ -1,23 +1,17 @@
 import { useState, useRef, useEffect, useCallback } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
-import { Layout, Button, message, Input, Tooltip } from 'antd'
-import {
-  ScissorOutlined,
-  DownloadOutlined,
-  ArrowLeftOutlined,
-  SaveOutlined,
-} from '@ant-design/icons'
+import { Layout, message } from 'antd'
 import LeftCon from '../../components/leftCon'
 import TimeLine from '../../components/timeLine'
 import VideoPlayer from '../../components/videoPlayer'
 import MaterialEditor from '../../components/materialEditor'
+import EditorHeader from './EditorHeader'
 import { POST, GET, PUT, downloadFile } from '../../utils'
 import { useEditorStore } from '../../store/editorStore'
 import { useShortcuts } from '../../hooks/useShortcuts'
 import { prepareTrackInfoWithPagPrerender } from '../../utils/pagPrerender'
 import '../../App.css'
 
-const { Header } = Layout
 const COVER_CAPTURE_DELAY_MS = 80
 
 export default function EditorPage() {
@@ -25,17 +19,18 @@ export default function EditorPage() {
   const navigate = useNavigate()
 
   const {
-    setTrackInfo,
+    loadTrackInfo,
     trackInfo,
-    deleteSelectedAction,
-    deleteSelectedTransition,
-    selectedTransitionKey,
+    deleteSelection,
+    undo,
+    redo,
+    splitSelectedAction,
   } = useEditorStore()
 
   const [projectTitle, setProjectTitle] = useState('')
-  const [titleEditing, setTitleEditing] = useState(false)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
+  const [lastSavedAt, setLastSavedAt] = useState<Date | null>(null)
   const [timelineHeight, setTimelineHeight] = useState(300)
   const [isDragging, setIsDragging] = useState(false)
   const containerRef = useRef<HTMLDivElement>(null)
@@ -82,14 +77,14 @@ export default function EditorPage() {
     GET(`/api/project/${id}`)
       .then((res) => {
         setProjectTitle(res.data.title)
-        setTrackInfo(res.data.protocol)
+        loadTrackInfo(res.data.protocol)
       })
       .catch(() => {
         message.error('加载项目失败')
         navigate('/')
       })
       .finally(() => setLoading(false))
-  }, [id, navigate, setTrackInfo])
+  }, [id, navigate, loadTrackInfo])
 
   // 保存项目
   const handleSave = useCallback(async (options?: { silent?: boolean }) => {
@@ -109,6 +104,7 @@ export default function EditorPage() {
         protocol: trackInfo,
         ...(coverPayload ?? {}),
       })
+      setLastSavedAt(new Date())
 
       if (!options?.silent) {
         if (coverPayload) {
@@ -129,24 +125,21 @@ export default function EditorPage() {
     }
   }, [id, trackInfo, projectTitle, uploadProjectCover])
 
-  const handleDelete = useCallback(() => {
-    if (selectedTransitionKey) {
-      deleteSelectedTransition()
-    } else {
-      deleteSelectedAction()
-    }
-  }, [selectedTransitionKey, deleteSelectedTransition, deleteSelectedAction])
 
   // 快捷键
   useShortcuts([
-    { key: 'Delete', handler: handleDelete, description: '删除选中素材或转场' },
-    { key: 'Backspace', handler: handleDelete, description: '删除选中素材或转场' },
-    { key: 's', ctrl: true, handler: handleSave, description: '保存项目' },
+    { key: 'Delete', handler: deleteSelection, description: '删除选中素材或转场' },
+    { key: 'Backspace', handler: deleteSelection, description: '删除选中素材或转场' },
+    { key: 's', ctrl: true, handler: () => handleSave(), description: '保存项目' },
+    { key: 'z', ctrl: true, handler: undo, description: '撤销' },
+    // macOS 下按住 Shift 时 e.key 为大写
+    { key: 'Z', ctrl: true, shift: true, handler: redo, description: '重做' },
+    { key: 'z', ctrl: true, shift: true, handler: redo, description: '重做' },
+    { key: 'b', ctrl: true, handler: () => { splitSelectedAction() }, description: '在播放指针处拆分选中片段' },
   ])
 
   // 标题失焦保存
   const handleTitleBlur = async () => {
-    setTitleEditing(false)
     if (!id || !projectTitle.trim()) return
     try {
       await PUT(`/api/project/${id}`, { title: projectTitle.trim() })
@@ -243,67 +236,28 @@ export default function EditorPage() {
 
   return (
     <Layout style={{ minHeight: '100vh' }} ref={containerRef}>
-      <Header className="app-header">
-        <div className="header-left">
-          <Tooltip title="返回首页">
-            <Button
-              type="text"
-              size="small"
-              icon={<ArrowLeftOutlined />}
-              onClick={() => navigate('/')}
-            />
-          </Tooltip>
-          <ScissorOutlined />
-          {titleEditing ? (
-            <Input
-              value={projectTitle}
-              onChange={(e) => setProjectTitle(e.target.value)}
-              onBlur={handleTitleBlur}
-              onPressEnter={handleTitleBlur}
-              size="small"
-              autoFocus
-              style={{ width: 200 }}
-            />
-          ) : (
-            <span
-              className="editor-page__title"
-              onClick={() => setTitleEditing(true)}
-              title="点击编辑标题"
-            >
-              {projectTitle}
-            </span>
-          )}
-        </div>
-        <div className="header-right">
-          <Button
-            icon={<SaveOutlined />}
-            size="small"
-            loading={saving}
-            onClick={handleSave}
-          >
-            保存
-          </Button>
-          <Button
-            icon={<DownloadOutlined />}
-            type="primary"
-            size="small"
-            onClick={handleExportVideo}
-          >
-            导出视频
-          </Button>
-        </div>
-      </Header>
+      <EditorHeader
+        title={projectTitle}
+        saving={saving}
+        lastSavedAt={lastSavedAt}
+        onTitleChange={setProjectTitle}
+        onTitleCommit={handleTitleBlur}
+        onBack={() => navigate('/')}
+        onSave={() => handleSave()}
+        onExport={handleExportVideo}
+      />
 
       <Layout
         className={`app-layout ${isDragging ? 'dragging' : ''}`}
         style={{
-          height: `calc(100vh - var(--layout-header-height) - ${timelineHeight}px)`,
+          // 减去分隔条高度（var(--spacing-2)），保证整体恰好占满一屏
+          height: `calc(100vh - var(--layout-header-height) - var(--spacing-2) - ${timelineHeight}px)`,
           overflow: 'hidden',
         }}
       >
         <LeftCon />
         <VideoPlayer />
-        <MaterialEditor />
+        <MaterialEditor projectTitle={projectTitle} />
       </Layout>
 
       <div
@@ -313,7 +267,7 @@ export default function EditorPage() {
         <div className="resizer-handle" />
       </div>
 
-      <div style={{ height: `${timelineHeight}px`, overflow: 'hidden' }}>
+      <div className="timeline-panel" style={{ height: `${timelineHeight}px` }}>
         <TimeLine />
       </div>
     </Layout>

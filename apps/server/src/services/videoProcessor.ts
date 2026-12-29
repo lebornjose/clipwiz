@@ -6,7 +6,7 @@ import { videoQueue } from './queue.js'
 import type { Job } from 'bull'
 import {
   ITrackInfo, MATERIAL_TYPE,
-  IVideoTrackItem, IAudioTrackItem, IPhotoTrackItem,
+  IVideoTrackItem, IAudioTrackItem, IPhotoTrackItem, IFilterTrackItem,
   resolveTransitionBetweenItems,
 } from '@clipwiz/shared'
 
@@ -448,6 +448,42 @@ function isPagMattePhoto(item: IPhotoTrackItem): item is IPagMattePhotoTrackItem
   return desc.startsWith('pag-matte-') || format === 'pagMatte' || !!(item as IPagMattePhotoTrackItem).alphaUrl
 }
 
+// 与预览端 packages/videoPlayer 的 filter.ts 保持一致：
+// 目前所有滤镜项都映射到 VideoContext 的 MONOCHROME（inputMix 默认 [0.4, 0.6, 0.2]，outputMix 默认 [1, 1, 1]）
+// shader: mono = r*0.4 + g*0.6 + b*0.2; rgb = mono * outputMix
+const MONOCHROME_INPUT_MIX = [0.4, 0.6, 0.2] as const
+
+interface FilterSlot {
+  startSec: number
+  endSec: number
+}
+
+function normalizeFilterSlots(trackInfo: ITrackInfo, durationMs: number): FilterSlot[] {
+  const slots: FilterSlot[] = []
+  trackInfo.tracks
+    .filter((track) => track.trackType === MATERIAL_TYPE.FILTER && !track.hide)
+    .forEach((track) => {
+      ;(track.children as IFilterTrackItem[]).forEach((item) => {
+        if (item.hide) return
+        const startMs = Math.max(0, toFiniteNumber(item.startTime, 0))
+        const endMs = Math.min(durationMs, toFiniteNumber(item.endTime, startMs))
+        if (endMs <= startMs) return
+        slots.push({ startSec: startMs / 1000, endSec: endMs / 1000 })
+      })
+    })
+  return slots.sort((a, b) => a.startSec - b.startSec)
+}
+
+function buildMonochromeFilter(slot: FilterSlot): string {
+  const [r, g, b] = MONOCHROME_INPUT_MIX
+  const row = (prefix: 'r' | 'g' | 'b') => `${prefix}r=${r}:${prefix}g=${g}:${prefix}b=${b}`
+  // 预览区间为 [start, end)；colorchannelmixer 仅支持 RGB 像素格式，前后显式转换
+  return (
+    `format=rgb24,colorchannelmixer=${row('r')}:${row('g')}:${row('b')}:` +
+    `enable='gte(t,${slot.startSec.toFixed(3)})*lt(t,${slot.endSec.toFixed(3)})',format=yuv420p`
+  )
+}
+
 function normalizeInputSource(source: string): string {
   if (!source) return source
 
@@ -695,6 +731,13 @@ function generateCompositeCommand(trackInfo: ITrackInfo, outputPath: string): ff
   overlaySegments.forEach(({ label }, index) => {
     const nextLabel = index === overlaySegments.length - 1 ? '[vout]' : `[vo${index}]`
     filters.push(`${currentVideoLabel}[${label}]overlay=eof_action=pass:shortest=0${nextLabel}`)
+    currentVideoLabel = nextLabel
+  })
+
+  // 处理滤镜轨道：只作用于视频层，在贴图/字幕/花字叠加之前应用（与预览一致，预览只给 VIDEO 节点加滤镜）
+  normalizeFilterSlots(trackInfo, durationMs).forEach((slot, idx) => {
+    const nextLabel = `[vf${idx}]`
+    filters.push(`${currentVideoLabel}${buildMonochromeFilter(slot)}${nextLabel}`)
     currentVideoLabel = nextLabel
   })
 

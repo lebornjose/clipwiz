@@ -116,3 +116,16 @@ export function calculatePercentage(current: number, total: number): number {
   return Math.round((current / total) * 100)
 }
 
+
+/** 花字缩放比例范围 */
+export const TEXT_SCALE_MIN = 0.1
+export const TEXT_SCALE_MAX = 2
+
+/**
+ * 规范化花字缩放比例：非法值或缺省返回 1，其余限制在 [TEXT_SCALE_MIN, TEXT_SCALE_MAX]
+ */
+export function normalizeTextScale(value: unknown): number {
+  const num = Number(value)
+  if (value === undefined || value === null || !Number.isFinite(num) || num <= 0) return 1
+  return Math.min(TEXT_SCALE_MAX, Math.max(TEXT_SCALE_MIN, num))
+}

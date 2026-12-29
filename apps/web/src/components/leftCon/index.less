@@ -1,72 +1,144 @@
 .left-con {
   flex: 2;
-  min-width: 180px;
+  min-width: 280px;
   height: 100%;
   background: var(--color-surface-container);
   border-radius: var(--radius-lg);
   overflow: hidden;
   display: flex;
   flex-direction: column;
-  .ant-tabs{
-    padding-left: 16px;
-    height: 100%;
-    max-height: 100%;
-    overflow: auto;
+
+  // ── 一级 Tab：图标在上、文字在下 ─────────────────────
+  &__tabs {
+    flex-shrink: 0;
+    display: flex;
+    align-items: stretch;
+    gap: var(--spacing-1);
+    padding: var(--spacing-1) var(--spacing-2);
+    border-bottom: 1px solid var(--color-border);
+    overflow-x: auto;
+    scrollbar-width: none;
+    &::-webkit-scrollbar {
+      display: none;
+    }
   }
 
+  &__tab {
+    flex: 0 0 auto;
+    min-width: 44px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    padding: var(--spacing-1) var(--spacing-2);
+    border: 0;
+    border-radius: var(--radius-md);
+    background: transparent;
+    color: var(--color-on-surface-variant);
+    cursor: pointer;
+    transition: color var(--transition-fast), background var(--transition-fast);
 
-
-  :global {
-    .ant-tabs {
-      flex: 1;
-      min-height: 0;
-      display: flex;
-      flex-direction: column;
+    &:hover {
+      color: var(--color-on-surface);
+      background: var(--color-surface-container-high);
     }
 
-    .ant-tabs-nav {
-      padding: 0 var(--spacing-4);
-      margin-bottom: 0;
-      border-bottom: 1px solid var(--color-border);
+    &.is-active {
+      color: var(--color-primary);
+    }
+  }
 
-      &::before {
-        border-bottom: none;
-      }
+  &__tab-icon {
+    font-size: var(--font-size-lg);
+    line-height: 1;
+  }
+
+  &__tab-label {
+    font-size: var(--font-size-xs);
+    line-height: var(--line-height-tight);
+  }
+
+  &__tab.is-active &__tab-label {
+    font-weight: var(--font-weight-medium);
+  }
+
+  // ── 主体：左侧二级分类 + 右侧内容 ───────────────────
+  &__body {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+  }
+
+  &__nav {
+    flex: 0 0 76px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: var(--spacing-2) var(--spacing-1);
+    border-right: 1px solid var(--color-border);
+    overflow-y: auto;
+  }
+
+  &__nav-item {
+    width: 100%;
+    padding: var(--spacing-1) var(--spacing-2);
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--color-on-surface-variant);
+    font-size: var(--font-size-sm);
+    line-height: var(--line-height-normal);
+    text-align: left;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    cursor: pointer;
+    transition: color var(--transition-fast), background var(--transition-fast);
+
+    &:hover {
+      color: var(--color-on-surface);
+      background: var(--color-surface-container-high);
     }
 
-    .ant-tabs-tab {
-      font-size: var(--font-size-sm);
-      color: var(--color-on-surface-variant);
-      padding: var(--spacing-2) var(--spacing-1);
-      transition: color var(--transition-fast);
-
-      &:hover {
-        color: var(--color-on-surface);
-      }
-    }
-
-    .ant-tabs-tab-active .ant-tabs-tab-btn {
-      color: var(--color-primary) !important;
+    &.is-active {
+      color: var(--color-primary);
+      background: var(--color-primary-subtle);
       font-weight: var(--font-weight-medium);
     }
+  }
 
-    .ant-tabs-ink-bar {
-      background: var(--color-primary-container);
-    }
+  &__main {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+  }
 
-    .ant-tabs-content-holder {
-      flex: 1;
-      min-height: 0;
-      overflow: hidden;
-    }
+  &__search {
+    flex-shrink: 0;
+    padding: var(--spacing-2) var(--spacing-3) 0;
 
-    .ant-tabs-content {
-      height: 100%;
-      overflow-y: auto;
+    .anticon {
+      color: var(--color-on-surface-muted);
     }
+  }
 
-    .ant-tabs-tabpane {
-      min-height: 100%;
-    }
+  &__section-title {
+    flex-shrink: 0;
+    padding: var(--spacing-2) var(--spacing-3) 0;
+    font-size: var(--font-size-sm);
+    font-weight: var(--font-weight-medium);
+    color: var(--color-on-surface);
+  }
+
+  &__content {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+  }
+
+  &__pane[hidden] {
+    display: none;
   }
 }

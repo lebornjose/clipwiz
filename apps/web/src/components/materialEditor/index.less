@@ -8,18 +8,6 @@
   flex-direction: column;
   overflow: hidden;
 
-  &--empty {
-    align-items: center;
-    justify-content: center;
-  }
-
-  &__empty-hint {
-    font-size: var(--font-size-sm);
-    color: var(--color-on-surface-muted);
-    text-align: center;
-    padding: var(--spacing-8);
-    line-height: var(--line-height-loose);
-  }
 
   &__header {
     padding: 0 var(--spacing-4);
@@ -147,6 +135,24 @@
         }
       }
     }
+  }
+
+  // 只读参数值（草稿参数）
+  &__field-value {
+    display: block;
+    font-size: var(--font-size-sm);
+    color: var(--color-on-surface);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  &__hint {
+    margin-top: var(--spacing-4);
+    padding-top: var(--spacing-3);
+    border-top: 1px solid var(--color-border);
+    font-size: var(--font-size-xs);
+    color: var(--color-on-surface-muted);
   }
 
   &__color-row {

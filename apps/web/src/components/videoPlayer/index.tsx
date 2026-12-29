@@ -2,30 +2,24 @@ import { Editor } from '@clipwiz/videoPlayer'
 import { useEffect, useRef, useState } from 'react'
 import VideoControls from './VideoControls'
 import './index.less'
-import { eventBus } from '../../utils'
+import { eventBus, formatAspectRatio } from '../../utils'
 import { useEditorStore } from '../../store/editorStore'
 import type { Transform, IAudioTrackItem, ISubtitleTrackItem, ITextTrackItem } from '@clipwiz/shared'
 
-const gcd = (a: number, b: number): number => {
-  let x = Math.abs(a)
-  let y = Math.abs(b)
-  while (y !== 0) {
-    const t = y
-    y = x % y
-    x = t
-  }
-  return x || 1
-}
 
 const VideoPlayer = () => {
   const editorRef = useRef<Editor | null>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const isPlayingRef = useRef(false)
+  // 播放器最新时间（秒）；重建 Editor 时用它恢复进度，保持与时间轴游标一致
+  const currentTimeRef = useRef(0)
   const [isPlaying, setIsPlaying] = useState(false)
   const [currentTime, setCurrentTime] = useState(0)
   const [duration, setDuration] = useState(0)
   const [volume, setVolume] = useState(1)
   const [isMuted, setIsMuted] = useState(false)
+  // 预览画布 WebGL 上下文丢失后递增，重新挂载一个新的 <canvas> 并重建 Editor
+  const [canvasKey, setCanvasKey] = useState(0)
 
   const { trackInfo, trackInfoVersion } = useEditorStore()
 
@@ -72,28 +66,29 @@ const VideoPlayer = () => {
 
   // Reinitialize editor whenever the committed protocol version changes
   useEffect(() => {
-    if (!canvasRef.current || !trackInfo) return
+    const canvas = canvasRef.current
+    if (!canvas || !trackInfo) return
 
     // Destroy previous editor
-    if (editorRef.current) {
-      try { (editorRef.current.videoCtx as any).destroy() } catch { /* ignore */ }
-      editorRef.current = null
-    }
+    editorRef.current?.destroy()
+    editorRef.current = null
 
+    if (isPlayingRef.current) eventBus.emit('video:pause')
     isPlayingRef.current = false
     setIsPlaying(false)
-    setCurrentTime(0)
-    setDuration(trackInfo.duration / 1000)
+    const totalDuration = trackInfo.duration / 1000
+    const resumeTime = Math.max(0, Math.min(currentTimeRef.current, totalDuration))
+    setDuration(totalDuration)
 
     // Spread tracks into a new array so the Editor's in-place .reverse() call
     // does not mutate the shared store object.
     const editor = new Editor({
-      canvas: canvasRef.current,
+      canvas,
       trackInfo: { ...trackInfo, tracks: [...trackInfo.tracks] },
       setState: () => { /* intentionally empty */ },
       setProgress: (time: number) => {
+        currentTimeRef.current = time
         setCurrentTime(time)
-        const totalDuration = trackInfo.duration / 1000
         if (isPlayingRef.current && time >= totalDuration) {
           isPlayingRef.current = false
           setIsPlaying(false)
@@ -103,7 +98,22 @@ const VideoPlayer = () => {
     })
 
     editorRef.current = editor
-  }, [trackInfoVersion]) // eslint-disable-line react-hooks/exhaustive-deps
+    // 编辑后重建 Editor 时停留在原来的时间点，而不是回到 0（否则播放器与时间轴游标错位）
+    editor.seek(resumeTime)
+    // 兜底：上下文被浏览器回收（如 WebGL 上下文数量超限）时，换一个新 canvas 重建，避免一直黑屏
+    const onContextLost = (event: Event) => {
+      event.preventDefault()
+      console.warn('[VideoPlayer] WebGL context lost, rebuilding editor')
+      if (isPlayingRef.current) eventBus.emit('video:pause')
+      setCanvasKey((key) => key + 1)
+    }
+    canvas.addEventListener('webglcontextlost', onContextLost)
+    return () => {
+      canvas.removeEventListener('webglcontextlost', onContextLost)
+      editor.destroy()
+      if (editorRef.current === editor) editorRef.current = null
+    }
+  }, [trackInfoVersion, canvasKey]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // 播放/暂停
   const togglePlay = () => {
@@ -163,11 +173,14 @@ const VideoPlayer = () => {
 
   const width = trackInfo?.width ?? 1280
   const height = trackInfo?.height ?? 720
-  const ratio = gcd(width, height)
-  const aspectRatioLabel = `${width / ratio}:${height / ratio}`
+  const aspectRatioLabel = formatAspectRatio(width, height)
 
   return (
     <div className='video-player-container'>
+      <div className='video-player-header'>
+        <span className='video-player-header__title'>播放器</span>
+        <span className='video-player-header__meta'>{`${width} × ${height}`}</span>
+      </div>
       <div className='video-wrapper'>
         <div className='video-stage'>
           <div
@@ -175,6 +188,7 @@ const VideoPlayer = () => {
             style={{ aspectRatio: `${width} / ${height}` }}
           >
             <canvas
+              key={canvasKey}
               ref={canvasRef}
               className='video-canvas'
               width={width}

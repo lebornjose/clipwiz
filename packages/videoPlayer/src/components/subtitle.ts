@@ -1,4 +1,5 @@
 import { Editor } from "../index"
+import { releasePagView } from "./Pag.js"
 import { ISubtitleTrackItem, MATERIAL_TYPE, TIME_CONFIG } from "@clipwiz/shared"
 
 export interface SubtitleBinding {
@@ -220,16 +221,23 @@ export const addSubtitleNode = (editor: Editor, trackId: string, item: ISubtitle
     try {
       await editor.pag.waitForReady()
       const PAG = editor.pag.PAG
-      if (!PAG || !item.url) return
+      if (!PAG || !item.url || editor.isDestroyed) return
 
       const buffer = await fetch(item.url).then((resp) => resp.arrayBuffer())
       const pagFile = await PAG.PAGFile.load(buffer)
+      if (editor.isDestroyed) return
       binding.pagSize = getPagSize(pagFile, editor.canvasWidth, editor.canvasHeight)
       const pagCanvas = document.createElement('canvas')
       pagCanvas.width = binding.pagSize.width
       pagCanvas.height = binding.pagSize.height
       binding.pagCanvas = pagCanvas
-      binding.pagView = await PAG.PAGView.init(pagFile, pagCanvas)
+      const pagView = await PAG.PAGView.init(pagFile, pagCanvas)
+      // Editor 在加载期间已被销毁：立即释放，避免遗留无人管理的 WebGL 上下文
+      if (editor.isDestroyed) {
+        releasePagView(pagView)
+        return
+      }
+      binding.pagView = pagView
       binding.textLayer = findFirstTextLayer(pagFile)
       applyTextToLayer(binding.textLayer, binding.item.text || '')
       applyStyleToLayer(binding.textLayer, binding.item)

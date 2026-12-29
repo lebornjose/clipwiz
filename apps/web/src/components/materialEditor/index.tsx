@@ -15,6 +15,7 @@ import SubtitleEditor from './SubtitleEditor'
 import TextEditor from './TextEditor'
 import TransitionEditor from './TransitionEditor'
 import PhotoEditor from './PhotoEditor'
+import DraftParams from './DraftParams'
 import './index.less'
 
 const TITLE_MAP: Record<string, string> = {
@@ -28,7 +29,12 @@ const TITLE_MAP: Record<string, string> = {
   transition: '转场',
 }
 
-const MaterialEditor = () => {
+interface Props {
+  /** 草稿参数面板展示用的项目名称 */
+  projectTitle: string
+}
+
+const MaterialEditor = ({ projectTitle }: Props) => {
   const { trackInfo, selectedActionId, selectedTrackId, selectedTransitionKey } = useEditorStore()
 
   const selected = useMemo(() => {
@@ -65,11 +71,7 @@ const MaterialEditor = () => {
   }, [trackInfo, selectedActionId, selectedTrackId, selectedTransitionKey])
 
   if (!selected) {
-    return (
-      <div className="material-editor material-editor--empty">
-        <span className="material-editor__empty-hint">选中轨道素材后在此编辑</span>
-      </div>
-    )
+    return <DraftParams projectTitle={projectTitle} trackInfo={trackInfo} />
   }
 
   const title = TITLE_MAP[selected.type] ?? '素材'

@@ -124,4 +124,28 @@ class PagNode {
   }
 }
 
+// PAGInit（加载 wasm）和默认模板的 PAGView 全局只创建一次，所有 Editor 共用，
+// 避免每次重建 Editor 都新增 WebGL 上下文
+let sharedPag: PagNode | null = null
+export const getSharedPag = (): PagNode => {
+  if (!sharedPag) sharedPag = new PagNode()
+  return sharedPag
+}
+
+/**
+ * 销毁 PAGView 并立即释放它占用的 WebGL 上下文。
+ * libpag 的 destroy() 只注销内部句柄，不会释放上下文，浏览器要等 GC 才回收，
+ * 上下文数量超过上限（约 16 个）时会强制回收最早的上下文（即预览画布），导致黑屏。
+ */
+export const releasePagView = (view: any): void => {
+  if (!view || view.isDestroyed) return
+  const canvas = view.canvasElement as HTMLCanvasElement | OffscreenCanvas | null
+  try { view.destroy?.() } catch { /* PAGView 可能已被释放 */ }
+  try {
+    // PAGView 在自身 canvas 上创建的是 webgl 上下文；该 canvas 已有上下文，这里只会取回同一个，不会新建
+    const gl = (canvas as any)?.getContext?.('webgl') as WebGLRenderingContext | null
+    gl?.getExtension('WEBGL_lose_context')?.loseContext()
+  } catch { /* ignore */ }
+}
+
 export default PagNode

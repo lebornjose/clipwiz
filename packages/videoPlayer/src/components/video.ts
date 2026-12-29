@@ -51,7 +51,7 @@ export const addVideoNode = (editor: Editor, trackId: string, item: IVideoTrackI
     })
   }
 
-  ;(videoNode as any).connect(editor.videoCtx.destination, 0)
+  ;(videoNode as any).connect(editor.videoCtx.destination, editor.allocVideoZIndex(item.id))
   videoNode.registerCallback('loaded', () => {
     if (editor.videoCtx.currentTime >= videoNode.startTime && editor.videoCtx.currentTime <= videoNode.stopTime) {
       if (editor.isWaiting) {

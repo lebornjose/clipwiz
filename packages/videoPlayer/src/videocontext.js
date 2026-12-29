@@ -913,12 +913,15 @@ class SourceNode extends GraphNode {
     if (this._state === STATE$1.waiting)
       return;
     if (time < this._startTime) {
+      // ClipWiz patch: seek 到区间外时与 _update 保持一致，清掉残留纹理，否则会一直显示最后一帧
+      if (this._texture) clearTexture(this._gl, this._texture);
       this._state = STATE$1.sequenced;
     }
     if (time >= this._startTime && this._state !== STATE$1.paused) {
       this._state = STATE$1.playing;
     }
     if (time >= this._stopTime) {
+      if (this._texture) clearTexture(this._gl, this._texture);
       this._triggerCallbacks("ended");
       this._state = STATE$1.ended;
     }

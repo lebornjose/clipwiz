@@ -3,6 +3,8 @@ import { Button } from 'antd'
 import { PlusOutlined } from '@ant-design/icons'
 import { MATERIAL_TYPE } from '@clipwiz/shared'
 import { useEditorStore } from '../../../store/editorStore'
+import { matchKeyword } from '../../../utils'
+import type { PanelListProps } from '../types'
 import './index.less'
 
 interface StickerItem {
@@ -65,13 +67,15 @@ const StickerCard = ({ item }: { item: StickerItem }) => {
   )
 }
 
-const PhotoList = () => {
+const PhotoList = ({ keyword }: PanelListProps) => {
+  const visibleStickers = stickers.filter((item) => matchKeyword(item.elementName, keyword))
   return (
     <div className="photo-con">
       <div className="photo-list">
-        {stickers.map((item) => (
+        {visibleStickers.map((item) => (
           <StickerCard key={item.elementId} item={item} />
         ))}
+        {visibleStickers.length === 0 && <div className="photo-empty">没有匹配的贴纸</div>}
       </div>
     </div>
   )

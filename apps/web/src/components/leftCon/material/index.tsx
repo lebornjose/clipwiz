@@ -9,6 +9,8 @@ import {
 } from '@ant-design/icons'
 import { useInfiniteList } from '../../../hooks/useInfiniteList'
 import { useEditorStore } from '../../../store/editorStore'
+import { matchKeyword } from '../../../utils'
+import type { PanelListProps } from '../types'
 import './index.less'
 
 interface Material {
@@ -33,9 +35,12 @@ const formatDuration = (ms?: number) => {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
 }
 
-const MaterialList = () => {
-  const { items: materials, loading, hasMore, sentinelRef, refresh } =
+const MaterialList = ({ category, keyword }: PanelListProps) => {
+  const { items, loading, hasMore, sentinelRef, refresh } =
     useInfiniteList<Material>(API, { limit: 20 })
+  const materials = items.filter(
+    (m) => (category === 'all' || m.type === category) && matchKeyword(m.name, keyword),
+  )
   const [uploading, setUploading] = useState(false)
   const [uploadProgress, setUploadProgress] = useState(0)
   const inputRef = useRef<HTMLInputElement>(null)
@@ -135,13 +140,15 @@ const MaterialList = () => {
         ))}
 
         {materials.length === 0 && !loading && (
-          <div className="material-empty">拖拽文件或点击上传按钮添加素材</div>
+          <div className="material-empty">
+            {items.length === 0 ? '拖拽文件或点击上传按钮添加素材' : '没有匹配的素材'}
+          </div>
         )}
       </div>
 
       <div ref={sentinelRef} className="list-sentinel">
         {loading && <Spin size="small" />}
-        {!hasMore && materials.length > 0 && <span className="list-end-text">已加载全部</span>}
+        {!hasMore && items.length > 0 && <span className="list-end-text">已加载全部</span>}
       </div>
     </div>
   )

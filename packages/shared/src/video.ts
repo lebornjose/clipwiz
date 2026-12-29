@@ -305,6 +305,7 @@ export interface ITextTrackItem extends TrackItem {
   strokeColor?: [number, number, number] // 描边颜色
   fontSize?: number // 字号
   color?: [number, number, number] // 字体颜色
+  scale?: number // 整体缩放比例 0.1 - 2，默认 1，在 fontSize 基础上叠加生效
 }
 export interface SubtitleTrack {
   trackType: MATERIAL_TYPE.SUBTITLE // 轨道类型

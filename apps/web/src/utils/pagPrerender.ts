@@ -1,6 +1,6 @@
 import { PAGInit } from 'libpag'
 import type { ITrackInfo, ITrack, IPhotoTrackItem, ISubtitleTrackItem, ITextTrackItem } from '@clipwiz/shared'
-import { MATERIAL_TYPE } from '@clipwiz/shared'
+import { MATERIAL_TYPE, normalizeTextScale } from '@clipwiz/shared'
 
 type PagEditableItem = ISubtitleTrackItem | ITextTrackItem
 type PagMattePhotoItem = IPhotoTrackItem & {
@@ -136,6 +136,11 @@ const getPagSize = (pagFile: any, fallbackW: number, fallbackH: number) => {
   }
 }
 
+// 花字用户缩放比例（0.1 - 2，默认 1），与预览端 text.ts 保持一致；字幕不支持缩放
+const getUserScale = (item: PagEditableItem) => {
+  if (item.format !== MATERIAL_TYPE.TEXT) return 1
+  return normalizeTextScale((item as ITextTrackItem).scale)
+}
 const getTargetPosition = (item: PagEditableItem, width: number, height: number) => {
   const pos = item.position
   if (!pos) return null
@@ -240,6 +245,7 @@ const renderPagItemToMatteWebm = async (
   const drawW = Math.max(1, Math.round(pagSize.width * fitScale))
   const drawH = Math.max(1, Math.round(pagSize.height * fitScale))
   const targetPosition = getTargetPosition(item, width, height)
+  const userScale = getUserScale(item)
   let anchor: { cx: number; cy: number; width: number; height: number } | null = null
   const colorRecorder = createRecorder(colorCanvas, fps, mimeType, 'color')
   const alphaRecorder = createRecorder(alphaCanvas, fps, mimeType, 'alpha')
@@ -265,7 +271,7 @@ const renderPagItemToMatteWebm = async (
     const maxTextWidth = Math.max(1, width * 0.92)
     const heightScale = itemFontSize > 0 ? desiredTextHeight / Math.max(1, anchor.height * fitScale) : 1
     const widthScale = maxTextWidth / Math.max(1, anchor.width * fitScale)
-    const contentScale = Math.max(0.01, Math.min(heightScale, widthScale, 8))
+    const contentScale = Math.max(0.01, Math.min(heightScale, widthScale, 8)) * userScale
     const finalScale = fitScale * contentScale
 
     const drawX = targetPosition

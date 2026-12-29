@@ -1,5 +1,6 @@
 import { Editor } from "../index"
-import { ITextTrackItem, MATERIAL_TYPE, TIME_CONFIG } from "@clipwiz/shared"
+import { releasePagView } from "./Pag.js"
+import { ITextTrackItem, MATERIAL_TYPE, TIME_CONFIG, normalizeTextScale } from "@clipwiz/shared"
 
 const DEBUG_TEXT_PAG = true
 const logTextPag = (...args: any[]) => {
@@ -109,7 +110,8 @@ const drawPagToCanvas = (binding: TextBinding, canvasWidth: number, canvasHeight
   const maxTextWidth = Math.max(1, canvasWidth * 0.92)
   const heightScale = desiredTextHeight > 0 ? desiredTextHeight / Math.max(1, binding.anchor.height * fitScale) : 1
   const widthScale = maxTextWidth / Math.max(1, binding.anchor.width * fitScale)
-  const contentScale = Math.max(0.01, Math.min(heightScale, widthScale, 8))
+  // 用户缩放在 fontSize/宽度自适应之后叠加，以 position 为中心缩放
+  const contentScale = Math.max(0.01, Math.min(heightScale, widthScale, 8)) * normalizeTextScale(binding.item.scale)
   const finalScale = fitScale * contentScale
   const target = getTargetPosition(binding.item, canvasWidth, canvasHeight)
   const drawX = target
@@ -292,6 +294,7 @@ export const addTextNode = async (editor: Editor, trackId: string, item: ITextTr
         binding.textState.strokeColor = patch.strokeColor as [number, number, number]
       }
 
+      // scale 只影响绘制，binding.item 已合并 patch，下面的重绘会按新比例绘制
       applyReplaceableText(binding)
 
       // 文案更新后强制以当前时间重绘一帧，避免“数据变了但画面不刷新”
@@ -346,7 +349,7 @@ export const addTextNode = async (editor: Editor, trackId: string, item: ITextTr
     if (!url) return
     await editor.pag.waitForReady()
     const PAG = editor.pag.PAG
-    if (!PAG) return
+    if (!PAG || editor.isDestroyed) return
 
     logTextPag('load composition start', {
       id: item.id,
@@ -355,6 +358,7 @@ export const addTextNode = async (editor: Editor, trackId: string, item: ITextTr
 
     const buffer = await fetch(url).then((response) => response.arrayBuffer())
     const pagFile = await PAG.PAGFile.load(buffer)
+    if (editor.isDestroyed) return
     binding.pagFile = pagFile
     binding.pagSize = getPagSize(pagFile, editor.canvasWidth, editor.canvasHeight)
     const pagCanvas = document.createElement('canvas')
@@ -365,7 +369,13 @@ export const addTextNode = async (editor: Editor, trackId: string, item: ITextTr
     if (binding.pagView && typeof binding.pagView.setComposition === 'function') {
       binding.pagView.setComposition(pagFile)
     } else {
-      binding.pagView = await PAG.PAGView.init(pagFile, pagCanvas)
+      const pagView = await PAG.PAGView.init(pagFile, pagCanvas)
+      // Editor 在加载期间已被销毁：立即释放，避免遗留无人管理的 WebGL 上下文
+      if (editor.isDestroyed) {
+        releasePagView(pagView)
+        return
+      }
+      binding.pagView = pagView
     }
     // 编辑态关闭缓存，避免模板静态缓存导致文案替换后仍显示旧帧
     if (typeof binding.pagView?.setCacheEnabled === 'function') {

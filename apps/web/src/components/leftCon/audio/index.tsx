@@ -11,6 +11,8 @@ import {
 import { MATERIAL_TYPE } from '@clipwiz/shared'
 import { useInfiniteList } from '../../../hooks/useInfiniteList'
 import { useEditorStore } from '../../../store/editorStore'
+import { matchKeyword } from '../../../utils'
+import type { PanelListProps } from '../types'
 import './index.less'
 
 interface AudioItem {
@@ -30,9 +32,12 @@ const formatDuration = (ms?: number) => {
   return `${String(m).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`
 }
 
-const AudioList = () => {
-  const { items: audioList, loading, hasMore, sentinelRef, refresh } =
+const AudioList = ({ category, keyword }: PanelListProps) => {
+  const { items, loading, hasMore, sentinelRef, refresh } =
     useInfiniteList<AudioItem>(API, { limit: 20 })
+  const audioList = items.filter(
+    (a) => (category === 'all' || a.source === category) && matchKeyword(a.name, keyword),
+  )
   const addTrackItem = useEditorStore((s) => s.addTrackItem)
   const currentTime = useEditorStore((s) => s.currentTime)
   const trackInfo = useEditorStore((s) => s.trackInfo)
@@ -199,13 +204,15 @@ const AudioList = () => {
         ))}
 
         {audioList.length === 0 && !loading && (
-          <div className="audio-empty">暂无音效，点击上传按钮添加</div>
+          <div className="audio-empty">
+            {items.length === 0 ? '暂无音效，点击上传按钮添加' : '没有匹配的音效'}
+          </div>
         )}
       </div>
 
       <div ref={sentinelRef} className="list-sentinel">
         {loading && <Spin size="small" />}
-        {!hasMore && audioList.length > 0 && <span className="list-end-text">已加载全部</span>}
+        {!hasMore && items.length > 0 && <span className="list-end-text">已加载全部</span>}
       </div>
     </div>
   )

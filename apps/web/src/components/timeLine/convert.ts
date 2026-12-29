@@ -88,7 +88,7 @@ export const convertTrackInfoToTimelineRow = (trackInfo: ITrackInfo): CustomTime
           } satisfies TimelineVideoActionData,
         }
       }),
-      rowHeight: item.trackType === MATERIAL_TYPE.VIDEO ? 100 : 32,
+      rowHeight: item.trackType === MATERIAL_TYPE.VIDEO ? 56 : 32,
     }
   })
 };
