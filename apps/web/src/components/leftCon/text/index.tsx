@@ -3,6 +3,8 @@ import { Button, Spin, message } from 'antd'
 import { PlusOutlined, DatabaseOutlined } from '@ant-design/icons'
 import { useInfiniteList } from '../../../hooks/useInfiniteList'
 import { useEditorStore } from '../../../store/editorStore'
+import { matchKeyword } from '../../../utils'
+import type { PanelListProps } from '../types'
 import './index.less'
 
 interface FontMaterial {
@@ -18,9 +20,10 @@ interface FontMaterial {
 
 const API = '/api/font'
 
-const TextList = () => {
+const TextList = ({ keyword }: PanelListProps) => {
   const { items, loading, hasMore, sentinelRef, refresh } =
     useInfiniteList<FontMaterial>(API, { limit: 20 })
+  const visibleItems = items.filter((item) => matchKeyword(item.elementName, keyword))
   const addTextMaterial = useEditorStore((s) => s.addTextMaterial)
   const trackInfo = useEditorStore((s) => s.trackInfo)
   const autoSeedRef = useRef(false)
@@ -81,7 +84,7 @@ const TextList = () => {
       </Button>
 
       <div className="text-list">
-        {items.map((item) => (
+        {visibleItems.map((item) => (
           <div key={item.elementId} className="text-list-item" onClick={(e) => handleAdd(item, e)}>
             <div className="text-list-item-img">
               <img src={item.coverImgPath} alt={item.elementName} />
@@ -99,6 +102,9 @@ const TextList = () => {
 
         {!loading && items.length === 0 && (
           <div className="text-empty">暂无花字，请先点击“入库花字”</div>
+        )}
+        {!loading && items.length > 0 && visibleItems.length === 0 && (
+          <div className="text-empty">没有匹配的花字</div>
         )}
       </div>
 

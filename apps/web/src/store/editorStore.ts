@@ -1,7 +1,12 @@
 import { create } from 'zustand'
 import type { ITrackInfo, IVideoTrackItem, ITrack } from '@clipwiz/shared'
 import { MATERIAL_TYPE, resolveTransitionBetweenItems } from '@clipwiz/shared'
-import { insertItemIntoFreeTrack } from '../utils/track'
+import { insertItemIntoFreeTrack, splitTrackItem } from '../utils/track'
+
+/** 撤销栈最大深度 */
+const HISTORY_LIMIT = 50
+/** 属性面板连续编辑（如拖动滑块）在该时间窗口内合并为一步撤销 */
+const LIVE_EDIT_MERGE_MS = 800
 
 const genId = () => Math.random().toString(36).slice(2, 10)
 
@@ -24,7 +29,12 @@ interface EditorState {
   selectedTransitionKey: string | null
   /** Current playback time in seconds */
   currentTime: number
+  /** 撤销 / 重做栈（仅记录 trackInfo 快照） */
+  past: ITrackInfo[]
+  future: ITrackInfo[]
 
+  /** 加载项目时使用：替换 trackInfo 并清空撤销历史 */
+  loadTrackInfo: (info: ITrackInfo) => void
   setTrackInfo: (info: ITrackInfo) => void
   setSelectedActionId: (id: string | null) => void
   setSelectedAction: (trackId: string, actionId: string) => void
@@ -34,20 +44,124 @@ interface EditorState {
   deleteTrack: (trackId: string) => void
   deleteSelectedAction: () => void
   deleteSelectedTransition: () => void
+  /** 删除当前选中的转场或片段 */
+  deleteSelection: () => void
   updateTrackItemById: (id: string, patch: Record<string, any>) => void
   updateSelectedTransition: (patch: Record<string, any>) => void
   addTrackItem: (trackType: MATERIAL_TYPE, item: Record<string, any>) => void
   addTextMaterial: (item: Record<string, any>) => void
   addVideoMaterial: (payload: VideoMaterialPayload) => void
+  undo: () => void
+  redo: () => void
+  /** 在当前播放时间处拆分选中片段，成功返回 true */
+  splitSelectedAction: () => boolean
 }
 
-export const useEditorStore = create<EditorState>((set, get) => ({
+type StoreSet = (
+  partial: Partial<EditorState> | ((state: EditorState) => Partial<EditorState>),
+) => void
+
+const pushHistory = (past: ITrackInfo[], snapshot: ITrackInfo | null) =>
+  snapshot ? [...past, snapshot].slice(-HISTORY_LIMIT) : past
+
+/**
+ * 包装 zustand 的 set：凡是提交了新协议（trackInfoVersion 变化）的更新，
+ * 都把旧 trackInfo 压入撤销栈并清空重做栈。撤销/重做/加载自行管理栈，不经过这里。
+ */
+const withHistory = (rawSet: StoreSet, get: () => EditorState): StoreSet => (partial) => {
+  const prev = get()
+  const next = typeof partial === 'function' ? partial(prev) : partial
+  const isCommit = 'trackInfoVersion' in next && 'trackInfo' in next && !('past' in next)
+  if (!isCommit) {
+    rawSet(next)
+    return
+  }
+  rawSet({ ...next, past: pushHistory(prev.past, prev.trackInfo), future: [] })
+}
+
+/** 给 store 注入带撤销记录的 set；第三个参数 rawSet 供撤销/重做/加载直接写入 */
+const historyMiddleware =
+  (initializer: (set: StoreSet, get: () => EditorState, rawSet: StoreSet) => EditorState) =>
+  (rawSet: StoreSet, get: () => EditorState) =>
+    initializer(withHistory(rawSet, get), get, rawSet)
+
+let lastLiveEditAt = 0
+
+/** 属性面板的实时编辑不提交版本号，这里按时间窗口合并后记录一次快照 */
+const recordLiveEdit = (get: () => EditorState): Partial<EditorState> => {
+  const now = Date.now()
+  const merge = now - lastLiveEditAt < LIVE_EDIT_MERGE_MS
+  lastLiveEditAt = now
+  if (merge) return {}
+  const { past, trackInfo } = get()
+  return { past: pushHistory(past, trackInfo), future: [] }
+}
+
+export const useEditorStore = create<EditorState>(historyMiddleware((set, get, rawSet) => ({
   trackInfo: null,
   trackInfoVersion: 0,
   selectedActionId: null,
   selectedTrackId: null,
   selectedTransitionKey: null,
   currentTime: 0,
+  past: [],
+  future: [],
+
+  loadTrackInfo: (info) =>
+    rawSet((state) => ({
+      trackInfo: info,
+      trackInfoVersion: state.trackInfoVersion + 1,
+      past: [],
+      future: [],
+      selectedActionId: null,
+      selectedTrackId: null,
+      selectedTransitionKey: null,
+    })),
+
+  undo: () => {
+    const { past, future, trackInfo } = get()
+    if (past.length === 0 || !trackInfo) return
+    rawSet((state) => ({
+      trackInfo: past[past.length - 1],
+      trackInfoVersion: state.trackInfoVersion + 1,
+      past: past.slice(0, -1),
+      future: [trackInfo, ...future].slice(0, HISTORY_LIMIT),
+      selectedActionId: null,
+      selectedTrackId: null,
+      selectedTransitionKey: null,
+    }))
+  },
+
+  redo: () => {
+    const { past, future, trackInfo } = get()
+    if (future.length === 0 || !trackInfo) return
+    rawSet((state) => ({
+      trackInfo: future[0],
+      trackInfoVersion: state.trackInfoVersion + 1,
+      past: pushHistory(past, trackInfo),
+      future: future.slice(1),
+      selectedActionId: null,
+      selectedTrackId: null,
+      selectedTransitionKey: null,
+    }))
+  },
+
+  deleteSelection: () => {
+    if (get().selectedTransitionKey) get().deleteSelectedTransition()
+    else get().deleteSelectedAction()
+  },
+
+  splitSelectedAction: () => {
+    const { trackInfo, selectedTrackId, selectedActionId, currentTime } = get()
+    if (!trackInfo || !selectedTrackId || !selectedActionId) return false
+    const newTracks = splitTrackItem(trackInfo.tracks, selectedTrackId, selectedActionId, currentTime * 1000, genId)
+    if (!newTracks) return false
+    set((state) => ({
+      trackInfo: { ...trackInfo, tracks: newTracks },
+      trackInfoVersion: state.trackInfoVersion + 1,
+    }))
+    return true
+  },
 
   setTrackInfo: (info) =>
     set((state) => ({
@@ -157,7 +271,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         child.id === id ? { ...child, ...patch } : child
       ),
     }))
-    set({ trackInfo: { ...trackInfo, tracks: newTracks as ITrackInfo['tracks'] } })
+    set({ ...recordLiveEdit(get), trackInfo: { ...trackInfo, tracks: newTracks as ITrackInfo['tracks'] } })
   },
 
   addTrackItem: (trackType, item) => {
@@ -309,6 +423,6 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       })
       return { ...track, children }
     })
-    set({ trackInfo: { ...trackInfo, tracks: newTracks as ITrackInfo['tracks'] } })
+    set({ ...recordLiveEdit(get), trackInfo: { ...trackInfo, tracks: newTracks as ITrackInfo['tracks'] } })
   },
-}))
+})))

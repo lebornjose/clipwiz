@@ -2,20 +2,10 @@ import { Editor } from '@clipwiz/videoPlayer'
 import { useEffect, useRef, useState } from 'react'
 import VideoControls from './VideoControls'
 import './index.less'
-import { eventBus } from '../../utils'
+import { eventBus, formatAspectRatio } from '../../utils'
 import { useEditorStore } from '../../store/editorStore'
 import type { Transform, IAudioTrackItem, ISubtitleTrackItem, ITextTrackItem } from '@clipwiz/shared'
 
-const gcd = (a: number, b: number): number => {
-  let x = Math.abs(a)
-  let y = Math.abs(b)
-  while (y !== 0) {
-    const t = y
-    y = x % y
-    x = t
-  }
-  return x || 1
-}
 
 const VideoPlayer = () => {
   const editorRef = useRef<Editor | null>(null)
@@ -183,11 +173,14 @@ const VideoPlayer = () => {
 
   const width = trackInfo?.width ?? 1280
   const height = trackInfo?.height ?? 720
-  const ratio = gcd(width, height)
-  const aspectRatioLabel = `${width / ratio}:${height / ratio}`
+  const aspectRatioLabel = formatAspectRatio(width, height)
 
   return (
     <div className='video-player-container'>
+      <div className='video-player-header'>
+        <span className='video-player-header__title'>播放器</span>
+        <span className='video-player-header__meta'>{`${width} × ${height}`}</span>
+      </div>
       <div className='video-wrapper'>
         <div className='video-stage'>
           <div

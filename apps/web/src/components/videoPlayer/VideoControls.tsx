@@ -10,6 +10,7 @@ import {
   ScissorOutlined,
   ExpandOutlined,
 } from '@ant-design/icons'
+import { formatTimecode } from '../../utils'
 import './VideoControls.less'
 
 interface VideoControlsProps {
@@ -37,17 +38,7 @@ const VideoControls = ({
   onVolumeChange,
   onToggleMute,
 }: VideoControlsProps) => {
-  // 格式化时间 (秒 -> MM:SS:FF) - 按照25帧率
-  const formatTime = (seconds: number) => {
-    const FPS = 25 // 帧率
-
-    const mins = Math.floor(seconds / 60)
-    const remainingSeconds = seconds % 60
-    const secs = Math.floor(remainingSeconds)
-    const frames = Math.floor((remainingSeconds - secs) * FPS)
-
-    return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}:${frames.toString().padStart(2, '0')}`
-  }
+  const formatTime = (seconds: number) => formatTimecode(seconds)
 
   // 上一帧
   const handlePrevFrame = () => {

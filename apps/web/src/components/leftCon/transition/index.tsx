@@ -3,6 +3,8 @@ import { Button, Spin, message } from 'antd'
 import { PlusOutlined } from '@ant-design/icons'
 import { useInfiniteList } from '../../../hooks/useInfiniteList'
 import { useEditorStore } from '../../../store/editorStore'
+import { matchKeyword } from '../../../utils'
+import type { PanelListProps } from '../types'
 import './index.less'
 
 interface TransitionItem {
@@ -65,10 +67,10 @@ const TransitionCard = ({ item }: { item: TransitionItem }) => {
   )
 }
 
-const TransitionList = () => {
-  const { items: transitions, loading, hasMore, sentinelRef } =
+const TransitionList = ({ keyword }: PanelListProps) => {
+  const { items, loading, hasMore, sentinelRef } =
     useInfiniteList<TransitionItem>(API, { limit: 20 })
-
+  const transitions = items.filter((item) => matchKeyword(item.elementName, keyword))
   return (
     <div className="transition-con">
       <div className="transition-list">
@@ -77,13 +79,13 @@ const TransitionList = () => {
         ))}
 
         {transitions.length === 0 && !loading && (
-          <div className="transition-empty">暂无转场数据</div>
+          <div className="transition-empty">{items.length === 0 ? '暂无转场数据' : '没有匹配的转场'}</div>
         )}
       </div>
 
       <div ref={sentinelRef} className="list-sentinel">
         {loading && <Spin size="small" />}
-        {!hasMore && transitions.length > 0 && (
+        {!hasMore && items.length > 0 && (
           <span className="list-end-text">已加载全部</span>
         )}
       </div>

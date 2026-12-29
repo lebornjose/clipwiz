@@ -3,6 +3,8 @@ import { PlusOutlined } from '@ant-design/icons'
 import { MATERIAL_TYPE } from '@clipwiz/shared'
 import { useInfiniteList } from '../../../hooks/useInfiniteList'
 import { useEditorStore } from '../../../store/editorStore'
+import { matchKeyword } from '../../../utils'
+import type { PanelListProps } from '../types'
 import './index.less'
 
 interface FilterItem {
@@ -17,9 +19,10 @@ interface FilterItem {
 
 const API = '/api/filter'
 
-const FilterList = () => {
-  const { items: filters, loading, hasMore, sentinelRef } =
+const FilterList = ({ keyword }: PanelListProps) => {
+  const { items, loading, hasMore, sentinelRef } =
     useInfiniteList<FilterItem>(API, { limit: 20 })
+  const filters = items.filter((item) => matchKeyword(item.name, keyword))
   const addTrackItem = useEditorStore((s) => s.addTrackItem)
 
   const handleAdd = (item: FilterItem, e: React.MouseEvent) => {
@@ -51,13 +54,13 @@ const FilterList = () => {
         ))}
 
         {filters.length === 0 && !loading && (
-          <div className="filter-empty">暂无滤镜数据</div>
+          <div className="filter-empty">{items.length === 0 ? '暂无滤镜数据' : '没有匹配的滤镜'}</div>
         )}
       </div>
 
       <div ref={sentinelRef} className="list-sentinel">
         {loading && <Spin size="small" />}
-        {!hasMore && filters.length > 0 && <span className="list-end-text">已加载全部</span>}
+        {!hasMore && items.length > 0 && <span className="list-end-text">已加载全部</span>}
       </div>
     </div>
   )
