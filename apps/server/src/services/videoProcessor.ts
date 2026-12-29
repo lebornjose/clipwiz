@@ -5,6 +5,16 @@ import { v4 as uuidv4 } from 'uuid'
 import { videoQueue } from './queue.js'
 import type { Job } from 'bull'
 import {
+  buildAtempoChain,
+  buildVideoChain,
+  getVideoPlacement,
+  getVideoTiming,
+  isImageVideoItem,
+  probeHasAudio,
+  toSourceMs,
+} from './compositeVideo.js'
+import { buildLutFilter, resolveLutFile } from './compositeFilter.js'
+import {
   ITrackInfo, MATERIAL_TYPE,
   IVideoTrackItem, IAudioTrackItem, IPhotoTrackItem, IFilterTrackItem,
   resolveTransitionBetweenItems,
@@ -383,7 +393,7 @@ async function processComposite(job: Job, processor: VideoProcessor): Promise<an
   const outputPath = processor['getOutputPath']('mp4')
 
   // 生成FFmpeg命令
-  const command = generateCompositeCommand(trackInfo, outputPath)
+  const command = await generateCompositeCommand(trackInfo, outputPath)
   return new Promise((resolve, reject) => {
     command
       .on('progress', (progress) => {
@@ -415,6 +425,8 @@ interface AudioSlot {
   volume: number   // 音量 0-1
   fadeIn: number   // 淡入时长（ms）
   fadeOut: number  // 淡出时长（ms）
+  /** 复用已有输入（视频原声直接取视频输入的音轨）；为空时单独添加音频输入 */
+  inputIndex?: number
 }
 
 function msToSec(ms: number): string {
@@ -449,13 +461,14 @@ function isPagMattePhoto(item: IPhotoTrackItem): item is IPagMattePhotoTrackItem
 }
 
 // 与预览端 packages/videoPlayer 的 filter.ts 保持一致：
-// 目前所有滤镜项都映射到 VideoContext 的 MONOCHROME（inputMix 默认 [0.4, 0.6, 0.2]，outputMix 默认 [1, 1, 1]）
-// shader: mono = r*0.4 + g*0.6 + b*0.2; rgb = mono * outputMix
+// 有 cubeUrl 的滤镜按 3D LUT 调色；旧数据没有 cubeUrl 时映射到 VideoContext 的 MONOCHROME
+// （inputMix 默认 [0.4, 0.6, 0.2]，outputMix 默认 [1, 1, 1]；shader: mono = r*0.4 + g*0.6 + b*0.2）
 const MONOCHROME_INPUT_MIX = [0.4, 0.6, 0.2] as const
 
 interface FilterSlot {
   startSec: number
   endSec: number
+  cubeUrl?: string
 }
 
 function normalizeFilterSlots(trackInfo: ITrackInfo, durationMs: number): FilterSlot[] {
@@ -468,7 +481,7 @@ function normalizeFilterSlots(trackInfo: ITrackInfo, durationMs: number): Filter
         const startMs = Math.max(0, toFiniteNumber(item.startTime, 0))
         const endMs = Math.min(durationMs, toFiniteNumber(item.endTime, startMs))
         if (endMs <= startMs) return
-        slots.push({ startSec: startMs / 1000, endSec: endMs / 1000 })
+        slots.push({ startSec: startMs / 1000, endSec: endMs / 1000, cubeUrl: item.cubeUrl })
       })
     })
   return slots.sort((a, b) => a.startSec - b.startSec)
@@ -513,7 +526,8 @@ function normalizeAudioSlots(trackInfo: ITrackInfo): AudioSlot[] {
       const volume = audioItem.volume ?? 1
       if (audioItem.muted || audioItem.hide || !audioItem.url || volume <= 0) return
 
-      const playRate = Math.max(0.5, Math.min(2, audioItem.playRate ?? 1))
+      // 与预览一致：VideoContext 倍率上限为 4；atempo 超出 0.5~2 时由 buildAtempoChain 串联
+      const playRate = Math.max(0.1, Math.min(4, audioItem.playRate ?? 1))
       const startMs = Math.max(0, audioItem.startTime)
       const endMs = Math.max(startMs, audioItem.endTime)
       const fromMs = Math.max(0, audioItem.fromTime ?? 0)
@@ -543,19 +557,142 @@ function normalizeAudioSlots(trackInfo: ITrackInfo): AudioSlot[] {
   return slots
 }
 
+/**
+ * 视频原声：与预览一致，按片段音量播放（未设置时为 1），静音/隐藏的片段不出声。
+ * 只为探测到音轨的素材生成，避免引用不存在的 [n:a]。
+ */
+function buildVideoAudioSlots(
+  videoItems: IVideoTrackItem[],
+  itemToInputIdx: Map<string, number>,
+  hasAudio: Map<string, boolean>,
+): AudioSlot[] {
+  return videoItems.flatMap((item) => {
+    const volume = item.volume ?? 1
+    if (isImageVideoItem(item) || item.muted || volume <= 0 || !hasAudio.get(item.id)) return []
+    const timing = getVideoTiming(item)
+    const timelineDurationMs = timing.tlEndMs - timing.tlStartMs
+    if (timelineDurationMs <= 0) return []
+    return [{
+      sourceUrl: item.url!,
+      startMs: timing.tlStartMs,
+      timelineDurationMs,
+      fromMs: timing.srcStartMs,
+      toMs: timing.srcEndMs,
+      playRate: timing.rate,
+      repeat: false,
+      volume,
+      fadeIn: 0,
+      fadeOut: 0,
+      inputIndex: itemInputIdx(item, itemToInputIdx),
+    }]
+  })
+}
+
+interface VideoSegment {
+  label: string
+  startMs: number
+  /** 叠放层级：越大越在上层（按轨道顺序，与预览的 zIndex 规则一致） */
+  layer: number
+}
+
+interface CanvasSpec {
+  width: number
+  height: number
+  fps: number
+}
+
+interface TransitionWindow {
+  startMs: number
+  endMs: number
+  effectId?: string
+}
+
+/** 相邻片段间的转场窗口，与预览一致：从后一段的 startTime 到前一段的 endTime */
+function getTransitionWindow(prev: IVideoTrackItem, next: IVideoTrackItem): TransitionWindow | null {
+  const resolved = resolveTransitionBetweenItems(prev, next)
+  if (!resolved) return null
+  const startMs = getVideoTiming(next).tlStartMs
+  const endMs = Math.min(prev.endTime, getVideoTiming(prev).tlEndMs, getVideoTiming(next).tlEndMs)
+  if (endMs <= startMs) return null
+  return { startMs, endMs, effectId: resolved.transition.effectId }
+}
+
+/**
+ * 生成所有视频轨道的画面段：
+ * 每个片段去掉两侧转场窗口后作为普通段输出，转场窗口内用 blend 混合前后两段。
+ * 片段的变速、素材区间、缩放与位移都按预览端规则计算（见 compositeVideo.ts）。
+ */
+function buildVideoSegments(
+  videoTracks: ITrackInfo['tracks'],
+  itemToInputIdx: Map<string, number>,
+  filters: string[],
+  canvas: CanvasSpec,
+): VideoSegment[] {
+  const segments: VideoSegment[] = []
+  let seq = 0
+  const chain = (item: IVideoTrackItem, fromTlMs: number, toTlMs: number, tlOffset: boolean, forceRgba = false) => {
+    const timing = getVideoTiming(item)
+    const label = `v${seq++}`
+    filters.push(buildVideoChain({
+      inputIndex: itemInputIdx(item, itemToInputIdx),
+      srcStartMs: toSourceMs(timing, fromTlMs),
+      srcEndMs: toSourceMs(timing, toTlMs),
+      rate: timing.rate,
+      timelineStartMs: tlOffset ? fromTlMs : null,
+      ...canvas,
+      placement: getVideoPlacement(item, canvas.width, canvas.height),
+      forceRgba,
+      label,
+    }))
+    return label
+  }
+
+  // 预览端反转轨道后依次分配递增 zIndex：数组最后一条视频轨道在最下层
+  ;[...videoTracks].reverse().forEach((track, layer) => {
+    const items = (track.children as IVideoTrackItem[])
+      .filter((item) => !item.hide && !!item.url)
+      .sort((a, b) => a.startTime - b.startTime)
+    const windows = items.map((item, i) => (i + 1 < items.length ? getTransitionWindow(item, items[i + 1]) : null))
+
+    items.forEach((item, i) => {
+      const timing = getVideoTiming(item)
+      const normalStart = windows[i - 1]?.endMs ?? timing.tlStartMs
+      const normalEnd = windows[i]?.startMs ?? timing.tlEndMs
+      if (normalEnd - normalStart > 1) {
+        segments.push({ label: chain(item, normalStart, normalEnd, true), startMs: normalStart, layer })
+      }
+
+      const win = windows[i]
+      if (!win) return
+      const next = items[i + 1]
+      const { width, height } = canvas
+      const rgba = !getVideoPlacement(item, width, height).identity || !getVideoPlacement(next, width, height).identity
+      const a = chain(item, win.startMs, win.endMs, false, rgba)
+      const b = chain(next, win.startMs, win.endMs, false, rgba)
+      const durSec = ((win.endMs - win.startMs) / 1000).toFixed(3)
+      // blend 中 T 为第一路输入的 PTS（从 0 开始），progress = T / 转场时长
+      const blendExpr = buildBlendExpr(getEffectType(win.effectId), `min(1,max(0,T/${durSec}))`)
+      const label = `vt${seq++}`
+      filters.push(`[${a}][${b}]blend=all_expr='${blendExpr}',setpts=PTS+${msToSec(win.startMs)}/TB[${label}]`)
+      segments.push({ label, startMs: win.startMs, layer })
+    })
+  })
+  return segments
+}
+
 // 生成合成命令
-function generateCompositeCommand(trackInfo: ITrackInfo, outputPath: string): ffmpeg.FfmpegCommand {
+async function generateCompositeCommand(trackInfo: ITrackInfo, outputPath: string): Promise<ffmpeg.FfmpegCommand> {
   const width = Math.max(2, Math.floor(trackInfo.width || 1280))
   const height = Math.max(2, Math.floor(trackInfo.height || 720))
   const durationMs = Math.max(1, Math.floor(trackInfo.duration || 10000))
   const durationSec = msToSec(durationMs)
   const fps = Math.max(1, Math.floor(trackInfo.fps || 25))
-  const audioSlots = normalizeAudioSlots(trackInfo)
   const photoTracks = trackInfo.tracks.filter(
     (t) => t.trackType === MATERIAL_TYPE.PHOTO && !t.hide
   )
+  // 叠放顺序与预览一致：轨道数组越靠前（时间轴界面越靠上）越在上层，同一轨道内后面的片段在上
   const photoItems: IPhotoTrackItem[] = []
-  photoTracks.forEach((track) => {
+  ;[...photoTracks].reverse().forEach((track) => {
     const items = (track.children as IPhotoTrackItem[]).filter((item) => !item.hide && !!item.url)
     photoItems.push(...items)
   })
@@ -576,7 +713,23 @@ function generateCompositeCommand(trackInfo: ITrackInfo, outputPath: string): ff
 
   // Build ffmpeg command: all video inputs first, then audio inputs
   let command = ffmpeg()
-  allVideoItems.forEach((item) => { command = command.input(normalizeInputSource(item.url!)) })
+  allVideoItems.forEach((item) => {
+    command = command.input(normalizeInputSource(item.url!))
+    // 视频轨道里的图片需要循环输入，才能铺满片段时长
+    if (isImageVideoItem(item)) command = command.inputOptions(['-loop 1'])
+  })
+  // Map each item to its ffmpeg input index
+  const itemToInputIdx = new Map(allVideoItems.map((item, i) => [item.id, i]))
+  const hasAudioEntries = await Promise.all(
+    allVideoItems.map(async (item) => [
+      item.id,
+      !isImageVideoItem(item) && await probeHasAudio(normalizeInputSource(item.url!)),
+    ] as const),
+  )
+  const audioSlots = [
+    ...buildVideoAudioSlots(allVideoItems, itemToInputIdx, new Map(hasAudioEntries)),
+    ...normalizeAudioSlots(trackInfo),
+  ]
   const photoInputMap = new Map<IPhotoTrackItem, { colorIdx: number; alphaIdx?: number }>()
   let nextInputIdx = allVideoItems.length
   photoItems.forEach((item) => {
@@ -600,133 +753,20 @@ function generateCompositeCommand(trackInfo: ITrackInfo, outputPath: string): ff
       photoInputMap.set(item, { colorIdx: nextInputIdx++ })
     }
   })
-  audioSlots.forEach((slot) => { command = command.input(normalizeInputSource(slot.sourceUrl)) })
-
-  // Map each item to its ffmpeg input index
-  const itemToInputIdx = new Map(allVideoItems.map((item, i) => [item.id, i]))
+  audioSlots.forEach((slot) => {
+    if (slot.inputIndex !== undefined) return
+    command = command.input(normalizeInputSource(slot.sourceUrl))
+    slot.inputIndex = nextInputIdx++
+  })
 
   const filters: string[] = []
   filters.push(`color=c=black:s=${width}x${height}:d=${durationSec}[base]`)
 
-  const overlaySegments: { label: string; startMs: number }[] = []
-  const consumed = new Set<string>() // item IDs already handled as part of a transition pair
-
-  videoTracks.forEach((track) => {
-    const items = (track.children as IVideoTrackItem[])
-      .filter((item) => !item.hide && !!item.url)
-      .sort((a, b) => a.startTime - b.startTime)
-
-    for (let i = 0; i < items.length; i++) {
-      const item = items[i]
-      if (consumed.has(item.id)) continue
-
-      const iIdx = itemInputIdx(item, itemToInputIdx)
-      const nextItem = i + 1 < items.length ? items[i + 1] : null
-      const resolved = nextItem ? resolveTransitionBetweenItems(item, nextItem) : null
-
-      if (resolved && nextItem && !consumed.has(nextItem.id)) {
-        // ── Transition pair: blend filter approach ─────────────────────────
-        //
-        //  Strategy: split the clip pair into three timeline segments:
-        //    1. clip1 pre-transition  (clip1 playing normally before the overlap window)
-        //    2. blend segment         (FFmpeg `blend` merges clip1 tail + clip2 head
-        //                              using the GLSL-equivalent per-pixel expression)
-        //    3. clip2 post-transition (clip2 playing normally after the overlap window)
-        //
-        //  blend=all_expr directly returns pixel values from either A (outgoing)
-        //  or B (incoming) — no alpha channel / no overlay alpha compositing needed,
-        //  which makes this work reliably across all FFmpeg builds.
-
-        const jIdx = itemInputIdx(nextItem, itemToInputIdx)
-
-        const prevSrcStart  = item.fromTime / 1000
-        const prevSrcEnd    = item.toTime   / 1000
-        const prevTlStart   = item.startTime / 1000
-
-        const nextSrcStart  = nextItem.fromTime / 1000
-        const nextSrcEnd    = nextItem.toTime   / 1000
-
-        const overlapStart  = nextItem.startTime / 1000   // = transition window start (timeline)
-        const transitionDur = resolved.transition.duration / 1000
-        const overlapEnd    = overlapStart + transitionDur
-
-        const effectType    = getEffectType(resolved.transition.effectId)
-
-        // Source offset into clip1 where the transition begins
-        const prevTrSrcStart  = prevSrcStart + (overlapStart - prevTlStart)
-        const prevTrSrcEnd    = Math.min(prevSrcEnd, prevTrSrcStart + transitionDur)
-        const actualTrDur     = prevTrSrcEnd - prevTrSrcStart  // may be < transitionDur
-
-        // ── 1. clip1 pre-transition (before the overlap) ─────────────────
-        if (prevTrSrcStart > prevSrcStart) {
-          const lblPre = `vp${iIdx}`
-          filters.push(
-            `[${iIdx}:v]trim=start=${prevSrcStart.toFixed(3)}:end=${prevTrSrcStart.toFixed(3)},` +
-            `setpts=PTS-STARTPTS+${prevTlStart.toFixed(3)}/TB,` +
-            `fps=${fps},scale=${width}:${height},setsar=1[${lblPre}]`
-          )
-          overlaySegments.push({ label: lblPre, startMs: item.startTime })
-        }
-
-        // ── 2. blend segment (both clips trimmed to [0, actualTrDur], PTS from 0) ──
-        const lblTrA = `ta${iIdx}`
-        const lblTrB = `tb${jIdx}`
-        const lblTrOut = `tm${iIdx}`
-
-        filters.push(
-          `[${iIdx}:v]trim=start=${prevTrSrcStart.toFixed(3)}:end=${prevTrSrcEnd.toFixed(3)},` +
-          `setpts=PTS-STARTPTS,fps=${fps},scale=${width}:${height},setsar=1[${lblTrA}]`
-        )
-
-        const nextTrSrcEnd = nextSrcStart + actualTrDur
-        filters.push(
-          `[${jIdx}:v]trim=start=${nextSrcStart.toFixed(3)}:end=${nextTrSrcEnd.toFixed(3)},` +
-          `setpts=PTS-STARTPTS,fps=${fps},scale=${width}:${height},setsar=1[${lblTrB}]`
-        )
-
-        // In blend: T = PTS of first input (0 → actualTrDur), so progress = T / actualTrDur
-        const progress  = `min(1,max(0,T/${actualTrDur.toFixed(3)}))`
-        const blendExpr = buildBlendExpr(effectType, progress)
-        filters.push(
-          `[${lblTrA}][${lblTrB}]blend=all_expr='${blendExpr}',` +
-          `setpts=PTS+${overlapStart.toFixed(3)}/TB[${lblTrOut}]`
-        )
-        overlaySegments.push({ label: lblTrOut, startMs: overlapStart * 1000 })
-
-        // ── 3. clip2 post-transition (after the overlap) ──────────────────
-        const nextPostSrcStart = nextSrcStart + actualTrDur
-        if (nextPostSrcStart < nextSrcEnd) {
-          const lblPost = `vq${jIdx}`
-          filters.push(
-            `[${jIdx}:v]trim=start=${nextPostSrcStart.toFixed(3)}:end=${nextSrcEnd.toFixed(3)},` +
-            `setpts=PTS-STARTPTS+${overlapEnd.toFixed(3)}/TB,` +
-            `fps=${fps},scale=${width}:${height},setsar=1[${lblPost}]`
-          )
-          overlaySegments.push({ label: lblPost, startMs: overlapEnd * 1000 })
-        }
-
-        consumed.add(nextItem.id)
-      } else {
-        // ── Standalone clip: plain trim + time-shift ───────────────────────
-        const srcStart = item.fromTime / 1000
-        const srcEnd   = item.toTime   / 1000
-        const tlStart  = item.startTime / 1000
-        const lblV     = `vs${iIdx}`
-
-        filters.push(
-          `[${iIdx}:v]trim=start=${srcStart.toFixed(3)}:end=${srcEnd.toFixed(3)},` +
-          `setpts=PTS-STARTPTS+${tlStart.toFixed(3)}/TB,` +
-          `fps=${fps},scale=${width}:${height},setsar=1[${lblV}]`
-        )
-
-        overlaySegments.push({ label: lblV, startMs: item.startTime })
-      }
-    }
-  })
+  const overlaySegments = buildVideoSegments(videoTracks, itemToInputIdx, filters, { width, height, fps })
 
   // Sort segments by timeline start, then build the overlay chain.
-  // All segments are plain YUV — blend outputs are already composited, no alpha needed.
-  overlaySegments.sort((a, b) => a.startMs - b.startMs)
+  // 每段都已摆放成画布大小；带缩放/位移的段为 rgba，画布外区域透明，下层可见
+  overlaySegments.sort((a, b) => a.layer - b.layer || a.startMs - b.startMs)
   let currentVideoLabel = '[base]'
   overlaySegments.forEach(({ label }, index) => {
     const nextLabel = index === overlaySegments.length - 1 ? '[vout]' : `[vo${index}]`
@@ -735,16 +775,19 @@ function generateCompositeCommand(trackInfo: ITrackInfo, outputPath: string): ff
   })
 
   // 处理滤镜轨道：只作用于视频层，在贴图/字幕/花字叠加之前应用（与预览一致，预览只给 VIDEO 节点加滤镜）
-  normalizeFilterSlots(trackInfo, durationMs).forEach((slot, idx) => {
+  const filterSlots = normalizeFilterSlots(trackInfo, durationMs)
+  const lutFiles = await Promise.all(filterSlots.map((slot) => (slot.cubeUrl ? resolveLutFile(slot.cubeUrl) : null)))
+  filterSlots.forEach((slot, idx) => {
     const nextLabel = `[vf${idx}]`
-    filters.push(`${currentVideoLabel}${buildMonochromeFilter(slot)}${nextLabel}`)
+    const lutFile = lutFiles[idx]
+    const chain = lutFile ? buildLutFilter(lutFile, slot.startSec, slot.endSec) : buildMonochromeFilter(slot)
+    filters.push(`${currentVideoLabel}${chain}${nextLabel}`)
     currentVideoLabel = nextLabel
   })
 
   // 处理贴图轨道（始终覆盖在视频层之上）
   // 支持开始/结束时间、缩放、位移。位移坐标系与前端一致：中心为(0,0)。
   photoItems
-    .sort((a, b) => a.startTime - b.startTime)
     .forEach((item, idx) => {
       const inputInfo = photoInputMap.get(item)
       if (!inputInfo) return
@@ -833,21 +876,18 @@ function generateCompositeCommand(trackInfo: ITrackInfo, outputPath: string): ff
 
   const finalVideoLabel = currentVideoLabel
 
-  // 处理背景音频轨道
-  const videoInputCount = nextInputIdx
+  // 处理音频：视频原声 + 音乐/音效轨道
   const audioOutLabels: string[] = []
 
   audioSlots.forEach((slot, i) => {
-    const inputIndex = videoInputCount + i
+    const inputIndex = slot.inputIndex!
     const label = `a${i}`
     const timelineDurationSec = (slot.timelineDurationMs / 1000)
     const segDurationSec = timelineDurationSec.toFixed(3)
 
     let filterChain = `[${inputIndex}:a]atrim=start=${msToSec(slot.fromMs)}:end=${msToSec(slot.toMs)}`
 
-    if (slot.playRate !== 1) {
-      filterChain += `,atempo=${slot.playRate.toFixed(3)}`
-    }
+    buildAtempoChain(slot.playRate).forEach((tempo) => { filterChain += `,${tempo}` })
 
     if (slot.repeat) {
       filterChain += `,aloop=loop=-1:size=2147483647`

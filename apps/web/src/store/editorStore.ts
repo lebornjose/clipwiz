@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import type { ITrackInfo, IVideoTrackItem, ITrack } from '@clipwiz/shared'
 import { MATERIAL_TYPE, resolveTransitionBetweenItems } from '@clipwiz/shared'
-import { insertItemIntoFreeTrack, splitTrackItem } from '../utils/track'
+import { insertItemIntoFreeTrack, splitTrackItem, isSoundTrack, isTrackMuted, setTrackMuted } from '../utils/track'
 
 /** 撤销栈最大深度 */
 const HISTORY_LIMIT = 50
@@ -41,20 +41,27 @@ interface EditorState {
   setSelectedTransitionKey: (key: string | null) => void
   setCurrentTime: (time: number) => void
   toggleTrackVisibility: (trackId: string) => void
+  /** 切换视频/音乐/音效轨道的静音状态（作用于轨道内全部片段） */
+  toggleTrackMute: (trackId: string) => void
   deleteTrack: (trackId: string) => void
   deleteSelectedAction: () => void
+  /** 按 id 删除片段，删空的轨道一并移除 */
+  deleteTrackItem: (id: string) => void
   deleteSelectedTransition: () => void
   /** 删除当前选中的转场或片段 */
   deleteSelection: () => void
   updateTrackItemById: (id: string, patch: Record<string, any>) => void
   updateSelectedTransition: (patch: Record<string, any>) => void
-  addTrackItem: (trackType: MATERIAL_TYPE, item: Record<string, any>) => void
+  /** 添加片段并返回新片段 id（无项目时返回 null） */
+  addTrackItem: (trackType: MATERIAL_TYPE, item: Record<string, any>) => string | null
   addTextMaterial: (item: Record<string, any>) => void
   addVideoMaterial: (payload: VideoMaterialPayload) => void
   undo: () => void
   redo: () => void
   /** 在当前播放时间处拆分选中片段，成功返回 true */
   splitSelectedAction: () => boolean
+  /** 在 timeMs 处拆分指定片段，成功返回后段的新 id */
+  splitTrackItemAt: (trackId: string, itemId: string, timeMs: number) => string | null
 }
 
 type StoreSet = (
@@ -146,21 +153,38 @@ export const useEditorStore = create<EditorState>(historyMiddleware((set, get, r
     }))
   },
 
+  toggleTrackMute: (trackId) => {
+    const { trackInfo } = get()
+    const track = trackInfo?.tracks.find((t) => t.trackId === trackId)
+    if (!trackInfo || !track || !isSoundTrack(track)) return
+    set((state) => ({
+      trackInfo: { ...trackInfo, tracks: setTrackMuted(trackInfo.tracks, trackId, !isTrackMuted(track)) },
+      trackInfoVersion: state.trackInfoVersion + 1,
+    }))
+  },
+
   deleteSelection: () => {
     if (get().selectedTransitionKey) get().deleteSelectedTransition()
     else get().deleteSelectedAction()
   },
 
   splitSelectedAction: () => {
-    const { trackInfo, selectedTrackId, selectedActionId, currentTime } = get()
-    if (!trackInfo || !selectedTrackId || !selectedActionId) return false
-    const newTracks = splitTrackItem(trackInfo.tracks, selectedTrackId, selectedActionId, currentTime * 1000, genId)
-    if (!newTracks) return false
+    const { selectedTrackId, selectedActionId, currentTime } = get()
+    if (!selectedTrackId || !selectedActionId) return false
+    return get().splitTrackItemAt(selectedTrackId, selectedActionId, currentTime * 1000) !== null
+  },
+
+  splitTrackItemAt: (trackId, itemId, timeMs) => {
+    const { trackInfo } = get()
+    if (!trackInfo) return null
+    const tailId = genId()
+    const newTracks = splitTrackItem(trackInfo.tracks, trackId, itemId, timeMs, () => tailId)
+    if (!newTracks) return null
     set((state) => ({
       trackInfo: { ...trackInfo, tracks: newTracks },
       trackInfoVersion: state.trackInfoVersion + 1,
     }))
-    return true
+    return tailId
   },
 
   setTrackInfo: (info) =>
@@ -203,19 +227,24 @@ export const useEditorStore = create<EditorState>(historyMiddleware((set, get, r
   },
 
   deleteSelectedAction: () => {
+    const { selectedActionId } = get()
+    if (selectedActionId) get().deleteTrackItem(selectedActionId)
+  },
+
+  deleteTrackItem: (id) => {
     const { trackInfo, selectedActionId } = get()
-    if (!trackInfo || !selectedActionId) return
+    if (!trackInfo) return
     const newTracks = trackInfo.tracks
       .map((track) => ({
         ...track,
-        children: (track.children as any[]).filter((child) => child.id !== selectedActionId),
+        children: (track.children as any[]).filter((child) => child.id !== id),
       }))
       // Remove tracks that became empty after deletion
       .filter((track) => track.children.length > 0) as ITrackInfo['tracks']
     set((state) => ({
       trackInfo: { ...trackInfo, tracks: newTracks },
       trackInfoVersion: state.trackInfoVersion + 1,
-      selectedActionId: null,
+      ...(selectedActionId === id ? { selectedActionId: null, selectedTrackId: null } : {}),
     }))
   },
 
@@ -276,7 +305,7 @@ export const useEditorStore = create<EditorState>(historyMiddleware((set, get, r
 
   addTrackItem: (trackType, item) => {
     const { trackInfo, currentTime } = get()
-    if (!trackInfo) return
+    if (!trackInfo) return null
     const currentTimeMs = Math.max(0, Math.floor(currentTime * 1000))
     const pointerStartTrackTypes = new Set([MATERIAL_TYPE.PHOTO, MATERIAL_TYPE.FILTER, MATERIAL_TYPE.BGM_AUDIO, MATERIAL_TYPE.SOUND_AUDIO])
     const defaultStartTime = pointerStartTrackTypes.has(trackType) ? currentTimeMs : 0
@@ -300,6 +329,7 @@ export const useEditorStore = create<EditorState>(historyMiddleware((set, get, r
       trackInfo: { ...trackInfo, tracks: newTracks },
       trackInfoVersion: state.trackInfoVersion + 1,
     }))
+    return newItem.id
   },
 
   addTextMaterial: (item) => {

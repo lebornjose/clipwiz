@@ -31,6 +31,7 @@ const FilterList = ({ keyword }: PanelListProps) => {
       format: MATERIAL_TYPE.FILTER,
       name: item.name,
       code: item.elementCode,
+      cubeUrl: item.cubeUrl,
     })
   }
 

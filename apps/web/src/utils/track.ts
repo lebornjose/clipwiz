@@ -87,3 +87,89 @@ export const splitTrackItem = (
   const nextChildren = [...children.slice(0, index), head, tail, ...children.slice(index + 1)]
   return tracks.map((tr) => (tr.trackId === trackId ? { ...tr, children: nextChildren } : tr)) as ITrack[]
 }
+
+/** 带声音、支持轨道级静音的轨道类型 */
+const SOUND_TRACK_TYPES: string[] = [MATERIAL_TYPE.VIDEO, MATERIAL_TYPE.BGM_AUDIO, MATERIAL_TYPE.SOUND_AUDIO]
+
+interface MutableSoundItem {
+  muted?: boolean
+  volume?: number
+}
+
+export const isSoundTrack = (track: ITrack): boolean => SOUND_TRACK_TYPES.includes(track.trackType)
+
+/** 轨道内所有片段都已静音时视为轨道静音 */
+export const isTrackMuted = (track: ITrack): boolean => {
+  const children = track.children as MutableSoundItem[]
+  return children.length > 0 && children.every((c) => !!c.muted)
+}
+
+/** 切换轨道静音：把轨道内全部片段的 muted 设为同一个值 */
+export const setTrackMuted = (tracks: ITrack[], trackId: string, muted: boolean): ITrack[] =>
+  tracks.map((t) =>
+    t.trackId === trackId
+      ? { ...t, children: (t.children as MutableSoundItem[]).map((c) => ({ ...c, muted })) }
+      : t,
+  ) as ITrack[]
+
+/**
+ * 播放器 SDK 初始化音视频节点时只读取 volume、不读取 muted，
+ * 这里把静音片段的音量置 0 后再交给播放器（不修改原协议）。
+ */
+export const applyMutedVolume = (tracks: ITrack[]): ITrack[] =>
+  tracks.map((t) => {
+    if (!isSoundTrack(t)) return t
+    const children = t.children as MutableSoundItem[]
+    if (!children.some((c) => c.muted)) return t
+    return { ...t, children: children.map((c) => (c.muted ? { ...c, volume: 0 } : c)) }
+  }) as ITrack[]
+
+export interface SubtitleEntry<T> {
+  trackId: string
+  item: T
+}
+
+/** 汇总所有字幕轨道中的字幕，按开始时间排序（多条字幕轨道合并成一个列表） */
+export const collectSubtitles = <T extends TimeRange>(tracks: ITrack[]): SubtitleEntry<T>[] =>
+  tracks
+    .filter((t) => t.trackType === MATERIAL_TYPE.SUBTITLE)
+    .flatMap((t) => (t.children as unknown as T[]).map((item) => ({ trackId: t.trackId, item })))
+    .sort((a, b) => a.item.startTime - b.item.startTime)
+
+/**
+ * 交给预览播放器前去掉隐藏的轨道和片段（与导出端规则一致）。
+ * 播放器 SDK 不读取轨道级 hide，片段级 hide 也只对声音生效，所以在这里统一过滤。
+ */
+export const removeHiddenTracks = (tracks: ITrack[]): ITrack[] =>
+  tracks
+    .filter((t) => !t.hide)
+    .map((t) => {
+      const children = t.children as Array<{ hide?: boolean }>
+      return children.some((c) => c.hide) ? ({ ...t, children: children.filter((c) => !c.hide) } as ITrack) : t
+    })
+
+interface SourceTimedItem {
+  fromTime?: number
+  toTime?: number
+  playRate?: number
+}
+
+/** 拖动左边缘后片段最少保留的素材时长（ms） */
+const MIN_TRIM_SOURCE_MS = 40
+
+/**
+ * 拖动片段左边缘时同步素材入点：左边缘右移 Δ（时间轴 ms），入点后移 Δ × playRate；
+ * 向左拉长时入点不能早于素材开头，此时返回被限制后的时间轴起点。
+ * 片段没有素材时间（如花字、贴纸）时返回 null。
+ */
+export const trimSourceFromLeft = (
+  item: SourceTimedItem,
+  oldStartMs: number,
+  newStartMs: number,
+): { fromTime: number; startMs: number } | null => {
+  if (typeof item.fromTime !== 'number' || typeof item.toTime !== 'number') return null
+  const rate = item.playRate && item.playRate > 0 ? item.playRate : 1
+  const maxFrom = Math.max(0, item.toTime - MIN_TRIM_SOURCE_MS)
+  const fromTime = Math.min(maxFrom, Math.max(0, item.fromTime + (newStartMs - oldStartMs) * rate))
+  return { fromTime, startMs: oldStartMs + (fromTime - item.fromTime) / rate }
+}

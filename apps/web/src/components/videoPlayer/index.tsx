@@ -2,7 +2,7 @@ import { Editor } from '@clipwiz/videoPlayer'
 import { useEffect, useRef, useState } from 'react'
 import VideoControls from './VideoControls'
 import './index.less'
-import { eventBus, formatAspectRatio } from '../../utils'
+import { eventBus, formatAspectRatio, applyMutedVolume, removeHiddenTracks } from '../../utils'
 import { useEditorStore } from '../../store/editorStore'
 import type { Transform, IAudioTrackItem, ISubtitleTrackItem, ITextTrackItem } from '@clipwiz/shared'
 
@@ -82,9 +82,11 @@ const VideoPlayer = () => {
 
     // Spread tracks into a new array so the Editor's in-place .reverse() call
     // does not mutate the shared store object.
+    // removeHiddenTracks：隐藏的轨道/片段不进入预览（与导出一致）。
+    // applyMutedVolume：SDK 不读取 muted，静音片段以音量 0 交给播放器。
     const editor = new Editor({
       canvas,
-      trackInfo: { ...trackInfo, tracks: [...trackInfo.tracks] },
+      trackInfo: { ...trackInfo, tracks: applyMutedVolume(removeHiddenTracks(trackInfo.tracks)) },
       setState: () => { /* intentionally empty */ },
       setProgress: (time: number) => {
         currentTimeRef.current = time

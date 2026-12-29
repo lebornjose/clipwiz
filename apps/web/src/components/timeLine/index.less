@@ -92,10 +92,10 @@
 }
 
 .timeline-list {
-  width: 96px;
+  width: 112px;
   margin-top: 42px;
   height: calc(100% - 42px);
-  flex: 0 0 96px;
+  flex: 0 0 112px;
   overflow-y: auto;
   overflow-x: hidden;
   scrollbar-width: none;
@@ -161,6 +161,12 @@
         color: var(--color-on-surface);
         background: var(--color-surface-container-high);
       }
+      &.is-active {
+        color: var(--color-warning);
+      }
+    }
+    &__action-placeholder {
+      flex: 0 0 20px;
     }
     &.is-hidden {
       .timeline-list-item__icon,
@@ -229,19 +235,44 @@
   display: flex;
   height: 100%;
   width: 100%;
+  // 相邻片段首尾相接，左右各缩进 1px 留出 2px 缝隙区分片段
+  padding: 0 1px;
   overflow: visible;
-  border-radius: 12px;
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06);
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.08), rgba(0, 0, 0, 0.08));
+}
+
+// 时间轴库给每个片段容器加了直角灰底，会填满圆角并让片段连成一片；视频片段改为透明
+.timeline-editor-action:has(.effect-item-video) {
+  background: transparent;
+
+  // 选中框画在缩略图条上（外层 outline 会被缩略图盖住）
+  &.timeline-editor-action--active {
+    outline: none;
+
+    .effect-item-video-strip::after {
+      border: 2px solid var(--color-border-focus);
+    }
+  }
 }
 
 .effect-item-video-strip {
+  position: relative;
   display: flex;
   flex-wrap: nowrap;
   width: 100%;
   height: 100%;
   overflow: hidden;
-  border-radius: 12px;
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-container-high);
+
+  // 描边盖在缩略图之上，让片段边界清晰
+  &::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: inherit;
+    pointer-events: none;
+  }
 }
 
 .effect-item-video-strip img {

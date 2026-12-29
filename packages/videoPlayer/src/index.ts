@@ -347,7 +347,8 @@ export class Editor {
     const sourceNodes = this.videoCtx._sourceNodes
 
     for (const filter of this.filterEffects) {
-      const inRange = time >= filter.startTime && time < filter.endTime
+      // LUT 未加载完成时视为不在区间内，画面保持原样
+      const inRange = filter.ready && time >= filter.startTime && time < filter.endTime
 
       // EffectNode 只有单输入槽，只对 VIDEO 节点施加滤镜
       // PHOTO/GIF/字幕/花字等 canvas 节点保持直连 destination，不受影响

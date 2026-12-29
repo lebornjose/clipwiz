@@ -1615,7 +1615,8 @@ class ProcessingNode extends GraphNode {
       } else if (propertyValue instanceof Image) {
         let texture = this._properties[propertyName].texture;
         let textureUnit = this._properties[propertyName].textureUnit;
-        let textureUnitIndex = this._properties[propertyName].textureUnit;
+        // 修复：uniform1i 需要纹理单元序号（0、1…），而不是 gl.TEXTURE0 + n 常量
+        let textureUnitIndex = this._properties[propertyName].textureUnitIndex;
         updateTexture(gl, texture, propertyValue);
         gl.activeTexture(textureUnit);
         gl.uniform1i(propertyLocation, textureUnitIndex);
